@@ -14,6 +14,7 @@ A battle-tested collection of AI tools built across 67+ Claude Code sessions. Ea
 | [**tiktok-pipeline/**](./tiktok-pipeline/) | End-to-end TikTok video analysis: download, keyframe extraction, Whisper transcription, synced digest. Full CLI with configurable model, interval, and output directory |
 | [**youtube-pipeline/**](./youtube-pipeline/) | End-to-end YouTube video analysis: download, keyframe extraction, Whisper transcription, synced digest. Full CLI with configurable model, interval, and output directory |
 | [**rlm-query/**](./rlm-query/) | Query large documents with Recursive Language Models -- GPT-4o mini + RLM beat full GPT-4o by 34 points on long-document benchmarks |
+| [**lenovo-performance-mode/**](./lenovo-performance-mode/) | Keeps a Lenovo laptop's Fn+Q thermal mode on Extreme Performance without Lenovo Vantage -- a one-second check at sign-in, unlock, wake and power change, with the measurements that show why it matters |
 
 ---
 
