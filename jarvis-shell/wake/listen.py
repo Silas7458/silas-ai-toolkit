@@ -38,8 +38,9 @@ def fire_injector():
         print(f"inject failed: {e}", flush=True)
 
 
-# --no-greet disables the spoken greeting; by default it says hello on wake.
-GREET = "--no-greet" not in sys.argv
+# greeting OFF by default - it bled into the call's speech recognizer and
+# garbled transcription. Opt back in with --greet.
+GREET = "--greet" in sys.argv
 GREETING = "Hey Silas."
 
 

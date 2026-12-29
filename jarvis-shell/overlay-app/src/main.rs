@@ -91,6 +91,18 @@ fn main() -> wry::Result<()> {
                     .spawn();
             }
             Event::UserEvent(UserEvent::Close) => {
+                // closing the orb ALSO hangs up the call, so it never orphans one
+                let _ = std::process::Command::new("powershell")
+                    .args([
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-File",
+                        INJECT_PS1,
+                        "/voice hangup",
+                        "-NoLaunch",
+                    ])
+                    .spawn();
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent {

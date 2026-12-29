@@ -11,14 +11,14 @@
   #state { display: none; }
   /* close button: subtle, shows on hover */
   #x {
-    position: fixed; top: 2px; right: 4px; width: 16px; height: 16px;
-    line-height: 15px; text-align: center; border-radius: 50%;
-    color: #aeb4c2; background: rgba(40,44,54,0.6);
-    font: 12px ui-monospace, monospace; cursor: pointer; z-index: 10;
-    opacity: 0; transition: opacity .15s;
+    position: fixed; top: 3px; right: 5px; width: 22px; height: 22px;
+    line-height: 21px; text-align: center; border-radius: 50%;
+    color: #cfd4de; background: rgba(40,44,54,0.75);
+    font: 15px ui-monospace, monospace; cursor: pointer; z-index: 10;
+    opacity: 0.55; transition: opacity .15s;
   }
-  body:hover #x { opacity: 0.85; }
-  #x:hover { background: rgba(200,60,50,0.8); color: #fff; }
+  body:hover #x { opacity: 1; }
+  #x:hover { background: rgba(210,60,50,0.9); color: #fff; }
 </style>
 </head>
 <body data-overlay="1">
@@ -32,9 +32,9 @@
     if (window.ipc && window.ipc.postMessage) {
       var xbtn = document.getElementById("x");
       xbtn.addEventListener("mousedown", function (e) { e.stopPropagation(); });
-      // x = hang up the call only (leaves the orb + listener running)
-      xbtn.addEventListener("click", function (e) { e.stopPropagation(); window.ipc.postMessage("hangup"); });
-      // right-click anywhere = fully close the orb
+      // LEFT-click the x = the action: hang up the call AND close the orb
+      xbtn.addEventListener("click", function (e) { e.stopPropagation(); window.ipc.postMessage("close"); });
+      // right-click = same (options/secondary); kept as a fallback
       document.addEventListener("contextmenu", function (e) { e.preventDefault(); window.ipc.postMessage("close"); });
       // drag the whole window by pressing anywhere on the orb
       document.addEventListener("mousedown", function (e) {

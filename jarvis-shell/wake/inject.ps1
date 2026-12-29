@@ -24,8 +24,23 @@ using System.Text;
 public class Fg {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindowThreadProcessId(IntPtr h, IntPtr pid);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(IntPtr a, IntPtr b, bool attach);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
 }
 "@
+
+# Force focus to a window even when another window (the orb) is foreground.
+function Set-HardFocus($hwnd) {
+  [void][Fg]::ShowWindow($hwnd, 9)  # SW_RESTORE
+  $fgw = [Fg]::GetForegroundWindow()
+  $t1 = [Fg]::GetWindowThreadProcessId($fgw, [IntPtr]::Zero)
+  $t2 = [Fg]::GetWindowThreadProcessId($hwnd, [IntPtr]::Zero)
+  if ($t1 -ne $t2) { [void][Fg]::AttachThreadInput($t1, $t2, $true) }
+  [void][Fg]::SetForegroundWindow($hwnd)
+  if ($t1 -ne $t2) { [void][Fg]::AttachThreadInput($t1, $t2, $false) }
+}
 
 function Get-ForegroundTitle {
   $h = [Fg]::GetForegroundWindow()
@@ -60,11 +75,17 @@ if (-not $w -and -not $NoLaunch) {
 if (-not $w) { Write-Output "ERROR: no Claude terminal window"; exit 1 }
 
 # focus it, then VERIFY the foreground is actually a Claude window before typing
-[void][Microsoft.VisualBasic.Interaction]::AppActivate($w.Id)
-Start-Sleep -Milliseconds 450
-$fg = Get-ForegroundTitle
-if (-not $Unsafe -and $fg -notmatch 'Claude') {
-  Write-Output "ABORT: foreground is '$fg', not a Claude window - not typing"
+# steal focus to the terminal (the orb is foreground when its x is clicked);
+# retry a few times, then verify a Claude window is actually in front
+$focused = $false
+for ($k = 0; $k -lt 4; $k++) {
+  Set-HardFocus $w.MainWindowHandle
+  [void][Microsoft.VisualBasic.Interaction]::AppActivate($w.Id)
+  Start-Sleep -Milliseconds 300
+  if ((Get-ForegroundTitle) -match 'Claude') { $focused = $true; break }
+}
+if (-not $focused -and -not $Unsafe) {
+  Write-Output "ABORT: could not focus a Claude window - not typing"
   exit 2
 }
 
