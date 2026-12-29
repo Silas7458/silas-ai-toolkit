@@ -33,7 +33,7 @@ public class Fg {
 
 # Force focus to a window even when another window (the orb) is foreground.
 function Set-HardFocus($hwnd) {
-  [void][Fg]::ShowWindow($hwnd, 9)  # SW_RESTORE
+  # do NOT ShowWindow/restore here - it un-maximizes a maximized terminal
   $fgw = [Fg]::GetForegroundWindow()
   $t1 = [Fg]::GetWindowThreadProcessId($fgw, [IntPtr]::Zero)
   $t2 = [Fg]::GetWindowThreadProcessId($hwnd, [IntPtr]::Zero)
