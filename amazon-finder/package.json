@@ -1,0 +1,22 @@
+{
+  "name": "amazon-finder",
+  "version": "1.0.0",
+  "description": "Local, free Amazon.com product finder: real browser fetch (clears the soft checkpoint), Cheerio parsing, sponsored filtering, relevance ranking. CLI + MCP server. No third-party API, no account, no fee.",
+  "type": "module",
+  "bin": {
+    "amazon-find": "bin/amazon-find.js"
+  },
+  "scripts": {
+    "find": "node bin/amazon-find.js",
+    "mcp": "node src/mcp.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "cheerio": "^1.0.0",
+    "commander": "^12.0.0",
+    "playwright-core": "^1.49.0",
+    "zod": "^3.25.0 || ^4.0.0"
+  },
+  "license": "MIT"
+}
