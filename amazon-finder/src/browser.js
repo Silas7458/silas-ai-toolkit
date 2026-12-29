@@ -16,6 +16,34 @@ const UA =
   "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 let ctxPromise = null;
+let idleTimer = null;
+let activeCount = 0;
+let closing = null;
+
+// Close the resident browser after this many ms with no fetch in flight, so the
+// long-lived MCP server does not keep ~350 MB of Chrome resident between lookups.
+// The CLI closes explicitly on exit regardless. 0 disables; override with the
+// AMAZON_FINDER_IDLE_MS env var. Default 3 minutes.
+const IDLE_MS = Number(process.env.AMAZON_FINDER_IDLE_MS) >= 0
+  ? Number(process.env.AMAZON_FINDER_IDLE_MS)
+  : 180000;
+
+function clearIdle() {
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
+function armIdle() {
+  clearIdle();
+  if (!(IDLE_MS > 0)) return;
+  idleTimer = setTimeout(() => {
+    if (activeCount === 0) closeBrowser().catch(() => {});
+  }, IDLE_MS);
+  // Do not let the idle timer by itself keep the process alive (matters for CLI).
+  if (idleTimer && typeof idleTimer.unref === "function") idleTimer.unref();
+}
 
 function ensureDir(p) {
   try {
@@ -26,6 +54,9 @@ function ensureDir(p) {
 }
 
 async function getContext() {
+  // If an idle shutdown is in progress, wait for it to finish releasing the
+  // persistent-profile lock before launching a fresh context on the same dir.
+  if (closing) await closing.catch(() => {});
   if (!ctxPromise) {
     ensureDir(PROFILE_DIR);
     ctxPromise = chromium.launchPersistentContext(PROFILE_DIR, {
@@ -56,6 +87,8 @@ function isChallenge(url, title) {
  */
 export async function fetchHtml(url, opts = {}) {
   const { retries = 2, timeout = 35000, diag = true } = opts;
+  clearIdle(); // a request arrived: cancel any pending idle shutdown
+  activeCount += 1;
   const ctx = await getContext();
   const page = await ctx.newPage();
   // Speed + lower footprint: skip heavy media. We still read image URLs from the
@@ -107,13 +140,23 @@ export async function fetchHtml(url, opts = {}) {
     return { html, url: finalUrl, blocked };
   } finally {
     await page.close().catch(() => {});
+    activeCount -= 1;
+    if (activeCount === 0) armIdle(); // nothing in flight: start the idle countdown
   }
 }
 
 export async function closeBrowser() {
-  if (ctxPromise) {
-    const c = await ctxPromise.catch(() => null);
-    ctxPromise = null;
-    if (c) await c.close().catch(() => {});
-  }
+  clearIdle();
+  if (!ctxPromise) return;
+  const p = ctxPromise;
+  ctxPromise = null; // free the slot immediately so getContext() waits on `closing`
+  closing = (async () => {
+    try {
+      const c = await p.catch(() => null);
+      if (c) await c.close().catch(() => {});
+    } finally {
+      closing = null;
+    }
+  })();
+  await closing;
 }
