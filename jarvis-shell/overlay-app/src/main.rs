@@ -1,0 +1,85 @@
+// orb-overlay - a small, frameless, always-on-top, no-taskbar floating orb.
+// Draggable (press anywhere) and closeable (x button), pinned bottom-right.
+// Replaces the Chrome hack that would not hold always-on-top on Windows.
+// ASCII only.
+#![windows_subsystem = "windows"] // no console window
+
+use tao::dpi::{LogicalPosition, LogicalSize};
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::platform::windows::WindowBuilderExtWindows;
+use tao::window::WindowBuilder;
+use wry::WebViewBuilder;
+
+const URL: &str = "http://localhost:4178/overlay.html";
+const W: f64 = 110.0; // pet-sized
+const H: f64 = 110.0;
+
+#[derive(Debug)]
+enum UserEvent {
+    Drag,
+    Close,
+}
+
+fn main() -> wry::Result<()> {
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let window = WindowBuilder::new()
+        .with_title("Brother Orb")
+        .with_inner_size(LogicalSize::new(W, H))
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_always_on_top(true)
+        .with_skip_taskbar(true)
+        .build(&event_loop)
+        .expect("failed to build window");
+
+    // Position bottom-right using the monitor the window actually landed on
+    // (primary_monitor() can be None before a window exists -> was centering it).
+    if let Some(m) = window.current_monitor() {
+        let s = m.size();
+        let f = m.scale_factor();
+        let mp = m.position();
+        let lw = s.width as f64 / f;
+        let lh = s.height as f64 / f;
+        let ox = mp.x as f64 / f;
+        let oy = mp.y as f64 / f;
+        window.set_outer_position(LogicalPosition::new(
+            ox + lw - W - 16.0,
+            oy + lh - H - 52.0, // clear the taskbar
+        ));
+    }
+
+    let _webview = WebViewBuilder::new()
+        .with_url(URL)
+        .with_ipc_handler(move |req| match req.body().as_str() {
+            "drag" => {
+                let _ = proxy.send_event(UserEvent::Drag);
+            }
+            "close" => {
+                let _ = proxy.send_event(UserEvent::Close);
+            }
+            _ => {}
+        })
+        .build(&window)?;
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::UserEvent(UserEvent::Drag) => {
+                let _ = window.drag_window();
+            }
+            Event::UserEvent(UserEvent::Close) => {
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                *control_flow = ControlFlow::Exit;
+            }
+            _ => {}
+        }
+    });
+}

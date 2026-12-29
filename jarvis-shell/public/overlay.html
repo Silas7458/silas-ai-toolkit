@@ -6,13 +6,39 @@
 <title>Brother</title>
 <style>
   html, body { height: 100%; margin: 0; background: #050507; overflow: hidden; }
-  #orb { width: 100vw; height: 100vh; display: block; }
+  #orb { width: 100vw; height: 100vh; display: block; cursor: grab; }
+  #orb:active { cursor: grabbing; }
   #state { display: none; }
+  /* close button: subtle, shows on hover */
+  #x {
+    position: fixed; top: 2px; right: 4px; width: 16px; height: 16px;
+    line-height: 15px; text-align: center; border-radius: 50%;
+    color: #aeb4c2; background: rgba(40,44,54,0.6);
+    font: 12px ui-monospace, monospace; cursor: pointer; z-index: 10;
+    opacity: 0; transition: opacity .15s;
+  }
+  body:hover #x { opacity: 0.85; }
+  #x:hover { background: rgba(200,60,50,0.8); color: #fff; }
 </style>
 </head>
 <body data-overlay="1">
   <canvas id="orb"></canvas>
   <div id="state"></div>
+  <div id="x" title="close">x</div>
   <script src="bundle.js"></script>
+  <script>
+    // Native-window controls, only active inside the wry overlay (window.ipc).
+    // In a plain browser these are no-ops.
+    if (window.ipc && window.ipc.postMessage) {
+      var xbtn = document.getElementById("x");
+      xbtn.addEventListener("mousedown", function (e) { e.stopPropagation(); });
+      xbtn.addEventListener("click", function (e) { e.stopPropagation(); window.ipc.postMessage("close"); });
+      // drag the whole window by pressing anywhere on the orb
+      document.addEventListener("mousedown", function (e) {
+        if (e.target && e.target.id === "x") return;
+        window.ipc.postMessage("drag");
+      });
+    }
+  </script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 node_modules/
 public/bundle.js
 wake/.venv/
+overlay-app/target/
 *.wav
 *.log
 .DS_Store

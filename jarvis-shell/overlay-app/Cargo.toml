@@ -1,0 +1,14 @@
+[package]
+name = "orb-overlay"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# co-released compatible pair (shared GTK/gdk-sys versions) to avoid the
+# tao/wry gdk-sys conflict; same build(&window) API as newer wry.
+tao = "0.30"
+wry = "0.46"
+
+[profile.release]
+opt-level = "z"
+strip = true
