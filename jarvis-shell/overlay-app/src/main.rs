@@ -18,8 +18,11 @@ const H: f64 = 110.0;
 #[derive(Debug)]
 enum UserEvent {
     Drag,
-    Close,
+    Hangup, // x button: end the voice call, leave everything else running
+    Close,  // right-click: fully close the orb
 }
+
+const INJECT_PS1: &str = "C:\\Users\\silas\\silas-ai-toolkit\\jarvis-shell\\wake\\inject.ps1";
 
 fn main() -> wry::Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -57,6 +60,9 @@ fn main() -> wry::Result<()> {
             "drag" => {
                 let _ = proxy.send_event(UserEvent::Drag);
             }
+            "hangup" => {
+                let _ = proxy.send_event(UserEvent::Hangup);
+            }
             "close" => {
                 let _ = proxy.send_event(UserEvent::Close);
             }
@@ -69,6 +75,20 @@ fn main() -> wry::Result<()> {
         match event {
             Event::UserEvent(UserEvent::Drag) => {
                 let _ = window.drag_window();
+            }
+            Event::UserEvent(UserEvent::Hangup) => {
+                // end the call only: type /voice hangup into the Brother terminal
+                let _ = std::process::Command::new("powershell")
+                    .args([
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-File",
+                        INJECT_PS1,
+                        "/voice hangup",
+                        "-NoLaunch",
+                    ])
+                    .spawn();
             }
             Event::UserEvent(UserEvent::Close) => {
                 *control_flow = ControlFlow::Exit;

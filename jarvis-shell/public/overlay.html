@@ -32,7 +32,10 @@
     if (window.ipc && window.ipc.postMessage) {
       var xbtn = document.getElementById("x");
       xbtn.addEventListener("mousedown", function (e) { e.stopPropagation(); });
-      xbtn.addEventListener("click", function (e) { e.stopPropagation(); window.ipc.postMessage("close"); });
+      // x = hang up the call only (leaves the orb + listener running)
+      xbtn.addEventListener("click", function (e) { e.stopPropagation(); window.ipc.postMessage("hangup"); });
+      // right-click anywhere = fully close the orb
+      document.addEventListener("contextmenu", function (e) { e.preventDefault(); window.ipc.postMessage("close"); });
       // drag the whole window by pressing anywhere on the orb
       document.addEventListener("mousedown", function (e) {
         if (e.target && e.target.id === "x") return;
