@@ -1,0 +1,15 @@
+{
+  "name": "jarvis-shell",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ambient voice shell for Brother (Claude Code /voice call): wake word + neural-orb face, running on the Max subscription. Phase 1: the orb, standalone.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "serve": "node serve.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  },
+  "license": "Apache-2.0"
+}

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Brother - orb</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(1200px 800px at 50% 40%, #121319 0%, #08080b 70%);
+    color: #cfd2dc;
+    font: 14px/1.4 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-height: 100%;
+    gap: 18px;
+  }
+  #wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  #orb { width: min(72vmin, 620px); height: min(72vmin, 620px); display: block; }
+  #state {
+    letter-spacing: 0.18em; text-transform: uppercase; font-size: 12px;
+    color: #8a8f9c; min-height: 1em;
+  }
+  #controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; max-width: 680px; }
+  button {
+    background: #15161c; color: #cfd2dc; border: 1px solid #2a2c36; border-radius: 8px;
+    padding: 8px 14px; font: inherit; cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  button:hover { border-color: #4a4e5e; background: #1b1d25; }
+  .sep { width: 1px; align-self: stretch; background: #23242c; margin: 0 4px; }
+  #title { letter-spacing: 0.3em; font-size: 11px; color: #5a5e6b; text-transform: uppercase; }
+</style>
+</head>
+<body>
+  <div id="title">Brother // voice shell &middot; phase 1 &middot; the face</div>
+  <div id="wrap">
+    <canvas id="orb"></canvas>
+    <div id="state">booting</div>
+  </div>
+  <div id="controls">
+    <button id="btn-demo">Demo tour</button>
+    <span class="sep"></span>
+    <button id="btn-idle">Idle</button>
+    <button id="btn-listen">Listening</button>
+    <button id="btn-think">Thinking</button>
+    <button id="btn-speak">Speaking</button>
+    <button id="btn-wake">Wake pulse</button>
+    <button id="btn-done">Done</button>
+    <span class="sep"></span>
+    <button id="btn-color">Red / Cyan</button>
+  </div>
+  <script src="bundle.js"></script>
+</body>
+</html>
