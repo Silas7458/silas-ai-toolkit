@@ -16,7 +16,10 @@ import {
 } from "./orb/orbStates";
 
 const canvas = document.getElementById("orb") as HTMLCanvasElement;
-const label = document.getElementById("state") as HTMLElement;
+const label = document.getElementById("state") as HTMLElement | null;
+// Overlay mode (the always-on-top floating orb): start idle, hold the glow
+// during a call. Set by <body data-overlay="1"> in overlay.html.
+const OVERLAY = document.body.dataset.overlay === "1";
 
 function fit() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -28,13 +31,13 @@ fit();
 window.addEventListener("resize", fit);
 
 const orb = NeuralOrb.create(canvas);
-if (!orb) {
+if (!orb && label) {
   label.textContent = "WebGL2 / float render targets unavailable here";
 }
 
 const params = new OrbParams();
 
-let mode: "demo" | "manual" = "demo";
+let mode: "demo" | "manual" = OVERLAY ? "manual" : "demo";
 let phase: HudPhase = "idle";
 let effort: Effort = "normal";
 let accent = "#3bb0ff"; // JARVIS cyan for Brother; toggles to Ultron red
@@ -106,7 +109,7 @@ function frame(nowMs: number) {
     curState = state;
     stateStart = now;
   }
-  label.textContent = (mode === "demo" ? "demo tour - " : "") + state;
+  if (label) label.textContent = (mode === "demo" ? "demo tour - " : "") + state;
 
   const eased = params.step(state, dt);
   const p = eased.slice(); // copy so presenceTweak never mutates the easing state
@@ -155,7 +158,9 @@ function connectWake() {
         mode = "manual";
         wakeAt = performance.now() / 1000;
         phase = "listening";
-        window.setTimeout(() => { if (phase === "listening") phase = "idle"; }, 4000);
+        // In the overlay, hold the "in call" glow far longer (voice calls give
+        // no end signal), then settle. The main page just does a short beat.
+        window.setTimeout(() => { if (phase === "listening") phase = "idle"; }, OVERLAY ? 180000 : 4000);
       }
     } catch { /* ignore malformed */ }
   };

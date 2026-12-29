@@ -37,6 +37,22 @@ def fire_injector():
     except Exception as e:
         print(f"inject failed: {e}", flush=True)
 
+
+# --no-greet disables the spoken greeting; by default it says hello on wake.
+GREET = "--no-greet" not in sys.argv
+GREETING = "Hey Silas."
+
+
+def greet():
+    try:
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-Command",
+             f"Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{GREETING}')"],
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except Exception as e:
+        print(f"greet failed: {e}", flush=True)
+
 WS_HOST = "127.0.0.1"
 WS_PORT = 4179
 SAMPLE_RATE = 16000
@@ -100,6 +116,8 @@ def main():
             last_fire = now
             print(f"WAKE  (hey jarvis {s:.2f})", flush=True)
             broadcast({"type": "wake", "score": round(s, 3)})
+            if GREET:
+                greet()
             if INJECT:
                 fire_injector()
 
