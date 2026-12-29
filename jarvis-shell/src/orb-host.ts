@@ -137,3 +137,29 @@ on("btn-speak", () => { mode = "manual"; phase = "speaking"; });
 on("btn-wake", () => { mode = "manual"; wakeAt = performance.now() / 1000; });
 on("btn-done", () => { mode = "manual"; doneAt = performance.now() / 1000; });
 on("btn-color", () => { accent = accent === "#3bb0ff" ? "#ff3b2f" : "#3bb0ff"; });
+
+// Phase 2: react to the local wake-word listener. On "wake": pulse, then listen
+// for a few seconds, then settle back to idle. Retries if the listener restarts.
+function connectWake() {
+  let ws: WebSocket;
+  try {
+    ws = new WebSocket("ws://127.0.0.1:4179");
+  } catch {
+    window.setTimeout(connectWake, 1500);
+    return;
+  }
+  ws.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "wake") {
+        mode = "manual";
+        wakeAt = performance.now() / 1000;
+        phase = "listening";
+        window.setTimeout(() => { if (phase === "listening") phase = "idle"; }, 4000);
+      }
+    } catch { /* ignore malformed */ }
+  };
+  ws.onclose = () => { window.setTimeout(connectWake, 1500); };
+  ws.onerror = () => { /* not running yet; onclose will retry */ };
+}
+connectWake();
