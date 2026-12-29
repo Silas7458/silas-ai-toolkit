@@ -10,6 +10,8 @@
 # stored. ASCII only.
 
 import json
+import os
+import subprocess
 import sys
 import threading
 import time
@@ -18,6 +20,22 @@ import numpy as np
 import sounddevice as sd
 from openwakeword.model import Model
 from websockets.sync.server import serve
+
+# --inject: on wake, also type /voice call into the Brother terminal via
+# inject.ps1 (opt-in, so the wake word never sends surprise keystrokes).
+INJECT = "--inject" in sys.argv
+INJECT_PS1 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "inject.ps1")
+CREATE_NO_WINDOW = 0x08000000
+
+
+def fire_injector():
+    try:
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", INJECT_PS1],
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except Exception as e:
+        print(f"inject failed: {e}", flush=True)
 
 WS_HOST = "127.0.0.1"
 WS_PORT = 4179
@@ -82,7 +100,10 @@ def main():
             last_fire = now
             print(f"WAKE  (hey jarvis {s:.2f})", flush=True)
             broadcast({"type": "wake", "score": round(s, 3)})
+            if INJECT:
+                fire_injector()
 
+    print(f"inject mode: {'ON - wake types /voice call into the Brother terminal' if INJECT else 'off (orb only)'}", flush=True)
     print("LISTENING - say 'Hey Jarvis'  (Ctrl+C to stop). Mic is local/offline; no audio is saved.", flush=True)
     with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16", blocksize=BLOCK, callback=callback):
         while True:

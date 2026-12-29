@@ -23,9 +23,15 @@ live hook-event stream, and headless sessions authenticate on Max (apiKeySource
   the lifted orb and cycles every state; buttons poke each by hand.
 - **Phase 2 - the wake word.** openwakeword (free, offline) listens locally for
   "hey jarvis" and fires the orb's wake/listen beat.
-- **Phase 3 - wire to `/voice call`.** The shell becomes an SDK host: wake ->
-  start a voice call on Max auth, read the event stream -> drive the orb's real
-  state (listening / thinking / tool / speaking).
+- **Phase 3 - wire to `/voice call`.** FINDING (S#455, live test): `/voice` is
+  gated to an INTERACTIVE terminal - a headless/SDK session refuses it ("not
+  available in this environment"), so the SDK-host approach (src/host.mjs, kept
+  as a research artifact) cannot drive voice. Real approach: on wake,
+  `wake/inject.ps1` finds the interactive Brother terminal (or launches it via
+  claude-auto.cmd), focuses it, and types `/voice call` + Enter. A safety guard
+  only sends keystrokes when the foreground window title contains "Claude".
+  Enable with `wake/listen.py --inject`. The orb is driven by the wake beat
+  (clean per-event state would need the headless stream, which voice can't use).
 
 ## Run Phase 1
 ```

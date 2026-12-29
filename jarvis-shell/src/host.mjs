@@ -22,15 +22,27 @@ const args = [
 ];
 
 console.log("[host] spawning", CLAUDE);
+// Safety for protocol tests: HOST_SAFE=1 allowlists a non-existent tool, so a
+// misread command cannot run Bash/Edit/etc. (no runaway). The real host drops this.
+if (process.env.HOST_SAFE) args.push("--allowedTools", "NoneAtAll");
+
 const child = spawn(CLAUDE, args, { env, stdio: ["pipe", "pipe", "pipe"] });
 child.on("error", (e) => console.log("[host] spawn error:", e.message));
 
 // The turn (and the init event) only begin once a user message is submitted,
 // so send one proactively rather than waiting for init. Content from argv[2].
-const CONTENT = process.argv[2] || "Reply with exactly: HOST-OK";
+const CONTENT = process.env.HOST_CMD || process.argv[2] || "Reply with exactly: HOST-OK";
+const HOLD = Number(process.env.HOST_HOLD) || 0; // seconds to stay up before auto /voice hangup
 setTimeout(() => {
   if (!sentTest) { sentTest = true; send({ type: "user", message: { role: "user", content: CONTENT } }); }
 }, 600);
+if (HOLD) {
+  setTimeout(() => {
+    console.log("[host] auto hangup");
+    send({ type: "user", message: { role: "user", content: "/voice hangup" } });
+    setTimeout(() => { try { child.kill(); } catch {} process.exit(0); }, 2500);
+  }, HOLD * 1000);
+}
 
 function send(obj) {
   const line = JSON.stringify(obj) + "\n";
@@ -57,9 +69,10 @@ child.stdout.on("data", (chunk) => {
       if (txt) console.log("[assistant]", txt.slice(0, 120));
     } else if (ev.type === "result") {
       console.log("[result]", ev.subtype, "| is_error:", ev.is_error, "|", String(ev.result || "").slice(0, 80));
-      done();
+      if (!HOLD) done();
     } else {
-      console.log("[" + ev.type + (ev.subtype ? ":" + ev.subtype : "") + "]");
+      if (/voice|hangup|\bcall\b|microphone|\bmic\b|audio|bridge/i.test(line)) console.log("[evt]", line.slice(0, 320));
+      else console.log("[" + ev.type + (ev.subtype ? ":" + ev.subtype : "") + "]");
     }
   }
 });
