@@ -60,6 +60,19 @@ BLOCK = 1280            # 80ms at 16kHz (openwakeword's step)
 THRESHOLD = 0.5
 REFRACTORY_S = 2.0      # ignore repeats within this window
 
+# live audio levels (0..1) streamed to the orb so it reacts to real talking
+mic_level = 0.0
+out_level = 0.0
+level_lock = threading.Lock()
+
+
+def rms_level(float_samples, gain):
+    if float_samples.size == 0:
+        return 0.0
+    r = float(np.sqrt(np.mean(float_samples * float_samples)))
+    v = r * gain
+    return 1.0 if v > 1.0 else (0.0 if v < 0.0 else v)
+
 clients = set()
 clients_lock = threading.Lock()
 
@@ -109,6 +122,10 @@ def main():
         if status:
             print(f"audio status: {status}", file=sys.stderr, flush=True)
         mono = indata[:, 0] if indata.ndim > 1 else indata
+        global mic_level
+        with level_lock:
+            # mic runs much quieter than loopback, so a high gain to match
+            mic_level = rms_level(mono.astype(np.float32) / 32768.0, 18.0)
         scores = model.predict(mono)
         s = float(scores.get("hey_jarvis", 0.0))
         now = time.time()
@@ -122,6 +139,35 @@ def main():
                 fire_injector()
 
     print(f"inject mode: {'ON - wake types /voice call into the Brother terminal' if INJECT else 'off (orb only)'}", flush=True)
+    # loopback capture of system output (Brother's voice) via soundcard (WASAPI),
+    # so the orb pulses when he speaks. Runs in its own thread (blocking record).
+    def loopback_thread():
+        global out_level
+        try:
+            import soundcard as sc
+            spk = sc.default_speaker()
+            loop = sc.get_microphone(spk.name, include_loopback=True)
+            with loop.recorder(samplerate=48000, channels=2, blocksize=1024) as rec:
+                print("loopback capture (Brother's voice): ON", flush=True)
+                while True:
+                    data = rec.record(numframes=1024)  # float32, -1..1
+                    lvl = rms_level(data.flatten(), 3.0)
+                    with level_lock:
+                        out_level = lvl
+        except Exception as e:
+            print(f"loopback unavailable ({e}); orb reacts to your mic only", flush=True)
+
+    threading.Thread(target=loopback_thread, daemon=True).start()
+
+    def audio_broadcaster():
+        while True:
+            with level_lock:
+                m, o = mic_level, out_level
+            broadcast({"type": "audio", "mic": round(m, 3), "out": round(o, 3)})
+            time.sleep(0.06)
+
+    threading.Thread(target=audio_broadcaster, daemon=True).start()
+
     print("LISTENING - say 'Hey Jarvis'  (Ctrl+C to stop). Mic is local/offline; no audio is saved.", flush=True)
     with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16", blocksize=BLOCK, callback=callback):
         while True:

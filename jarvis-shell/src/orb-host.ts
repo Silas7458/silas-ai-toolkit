@@ -44,6 +44,10 @@ let accent = "#3bb0ff"; // JARVIS cyan for Brother; toggles to Ultron red
 let wakeAt = -Infinity;
 let doneAt = -Infinity;
 const errorAt = -Infinity;
+// Live audio levels (0..1) from the listener: your mic and Brother's speaker.
+let audioMic = 0;
+let audioOut = 0;
+let lastLoud = 0; // last time real audio was active; drives the reactive glow
 
 const start = performance.now() / 1000;
 let last = start;
@@ -97,10 +101,22 @@ function frame(nowMs: number) {
     sinceWake = d.sinceWake;
     sinceDone = d.sinceDone;
   } else {
+    if (OVERLAY && now - lastLoud < 8) {
+      // Recent real audio: ripple on your voice, pulse on Brother's.
+      // Speaking wins when his output is loud; decays to idle after 8s quiet.
+      amp = audioOut;
+      listen = audioMic;
+      phase = audioOut > 0.07 ? "speaking" : "listening";
+    } else if (OVERLAY) {
+      phase = "idle";
+      amp = 0;
+      listen = 0;
+    } else {
+      const v = manualVoice(now);
+      amp = v.amp;
+      listen = v.listen;
+    }
     state = resolveOrbState({ phase, effort, tools: 0, wakeAt, doneAt, errorAt, now });
-    const v = manualVoice(now);
-    amp = v.amp;
-    listen = v.listen;
     sinceWake = now - wakeAt;
     sinceDone = now - doneAt;
   }
@@ -154,13 +170,20 @@ function connectWake() {
   ws.onmessage = (ev) => {
     try {
       const msg = JSON.parse(ev.data);
+      const t = performance.now() / 1000;
       if (msg.type === "wake") {
         mode = "manual";
-        wakeAt = performance.now() / 1000;
+        wakeAt = t;
         phase = "listening";
-        // In the overlay, hold the "in call" glow far longer (voice calls give
-        // no end signal), then settle. The main page just does a short beat.
-        window.setTimeout(() => { if (phase === "listening") phase = "idle"; }, OVERLAY ? 180000 : 4000);
+        if (OVERLAY) {
+          lastLoud = t; // the wake lights it up too
+        } else {
+          window.setTimeout(() => { if (phase === "listening") phase = "idle"; }, 4000);
+        }
+      } else if (msg.type === "audio") {
+        audioMic = typeof msg.mic === "number" ? msg.mic : 0;
+        audioOut = typeof msg.out === "number" ? msg.out : 0;
+        if (audioMic > 0.05 || audioOut > 0.05) lastLoud = t;
       }
     } catch { /* ignore malformed */ }
   };
