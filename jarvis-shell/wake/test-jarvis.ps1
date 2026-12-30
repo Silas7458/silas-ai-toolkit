@@ -138,6 +138,19 @@ print('OK' if (a==False and b==True and c==False) else 'BAD')
     Ok "end-to-end-delivery" $false "could not launch/pin the capture window"
   }
   Kill-DummyCmd "test-capture"; Start-Sleep -Milliseconds 400; [TJ]::CloseExact("JTEST-CAP"); Remove-Item $marker -EA SilentlyContinue
+
+  # T10: watchdog restarts a killed listener (only when jarvis is armed). The mic
+  # must not be able to silently die.
+  $sup = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*\jarvis.ps1*' }).Count
+  if ($sup -ge 1) {
+    Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like '*listen.py*' } |
+      ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 6
+    $back = $false; try { $t=[Net.Sockets.TcpClient]::new(); $t.Connect('127.0.0.1',4179); $t.Close(); $back=$true } catch {}
+    Ok "watchdog-listener-restart" $back "listener back=$back"
+  } else {
+    "SKIP  watchdog-listener-restart  (jarvis not armed in this run)"
+  }
 } finally {
   # restore the real pin + clean every test window
   Copy-Item $pinBak $pin -Force; Remove-Item $pinBak -EA SilentlyContinue

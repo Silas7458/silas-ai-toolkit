@@ -271,10 +271,11 @@ def main():
                     time.sleep(0.5)
         except Exception as e:
             attempts += 1
-            print(f"mic open failed ({e}); retry {attempts} in 3s", flush=True)
-            if attempts > 40:
-                print("mic unavailable after many retries - giving up", flush=True)
-                raise
+            # never give up: keep retrying so the listener recovers on its own
+            # whenever the mic comes back (device unplugged/replugged, driver reset).
+            if attempts <= 3 or attempts % 20 == 0:
+                print(f"mic open failed ({e}); retry {attempts} in 3s", flush=True)
+                log_line(f"mic open failed (attempt {attempts}) - will keep retrying")
             time.sleep(3)
 
 

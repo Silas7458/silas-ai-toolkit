@@ -95,37 +95,46 @@ if (-not (Test-Port 4178)) {
 }
 for ($i = 0; $i -lt 30; $i++) { if (Test-Port 4178) { break }; Start-Sleep -Milliseconds 200 }
 
-# 2) wake listener: greets ("Hey Silas"), then types /voice call into the pinned
-#    Brother window. The greeting finishes before the call starts.
-Start-Process $py -ArgumentList "wake\listen.py", "--inject", "--greet" -WorkingDirectory $root -WindowStyle Hidden
+# 2) wake listener (greets, then types /voice call into the pinned Brother window)
+function Start-WakeListener {
+  Start-Process $py -ArgumentList "wake\listen.py", "--inject", "--greet" -WorkingDirectory $root -WindowStyle Hidden
+}
+function Test-Listener {
+  return @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+    Where-Object { $_.CommandLine -like "*listen.py*" }).Count -gt 0
+}
+Start-WakeListener
 Start-Sleep -Seconds 3
 
-# 3) the floating orb, SUPERVISED. A deliberate right-click writes wake\.orb-close
-#    then exits -> tear the shell down. ANY other exit is treated as a CRASH ->
-#    restart the orb and KEEP the mic listening (the orb is the face; the mic is
-#    the job). A fast crash loop gives up so it can't spin forever.
+# 3) WATCHDOG: keep the orb + listener + server all alive. A deliberate right-click
+#    (or OS close) writes wake\.orb-close -> tear the whole shell down. Anything
+#    else that dies is restarted. A fast orb crash-loop gives up so it can't spin.
 $closeFlag = Join-Path $PSScriptRoot ".orb-close"
 Remove-Item $closeFlag -Force -ErrorAction SilentlyContinue
-$crashes = 0
+$orbStart = Get-Date
+$overlay = Start-Process $exe -PassThru
+$orbCrashes = 0
 while ($true) {
+  Start-Sleep -Seconds 2
+  if (Test-Path $closeFlag) { Remove-Item $closeFlag -Force -ErrorAction SilentlyContinue; break }  # deliberate shutdown
+  # server down? the orb loads its page from it - bring it back
   if (-not (Test-Port 4178)) {
-    # the orb loads its page from :4178 - make sure the server is up before we
-    # (re)start the orb, so a restarted orb never loads a dead page
     if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
     $server = Start-Process "node" -ArgumentList "serve.mjs" -WorkingDirectory $root -WindowStyle Hidden -PassThru
-    for ($j = 0; $j -lt 20; $j++) { if (Test-Port 4178) { break }; Start-Sleep -Milliseconds 150 }
   }
-  $t0 = Get-Date
-  $overlay = Start-Process $exe -PassThru
-  $overlay.WaitForExit()
-  if (Test-Path $closeFlag) { Remove-Item $closeFlag -Force -ErrorAction SilentlyContinue; break }  # deliberate close
-  $up = ((Get-Date) - $t0).TotalSeconds
-  if ($up -ge 5) { $crashes = 0 }                 # a healthy run resets the counter
-  else { $crashes++ }
-  if ($crashes -ge 5) { break }                   # 5 CONSECUTIVE fast crashes - give up
-  Start-Sleep -Milliseconds 800                   # crashed - restart the orb; mic stays up
+  # listener died (killed, or gave up)? the mic is the job - bring it back
+  if (-not (Test-Listener)) { Start-WakeListener }
+  # orb died unexpectedly (crash)? restart it, unless it's a fast crash loop
+  if ($overlay.HasExited) {
+    $up = ((Get-Date) - $orbStart).TotalSeconds
+    if ($up -ge 5) { $orbCrashes = 0 } else { $orbCrashes++ }
+    if ($orbCrashes -ge 5) { break }   # can't stay up - give up and tear down
+    $orbStart = Get-Date
+    $overlay = Start-Process $exe -PassThru
+  }
 }
 
-# 4) off switch (deliberate close, or a crash loop): mic off, server down
+# 4) off switch (deliberate close or crash loop): everything down
 Stop-Listener
+Get-Process orb-overlay -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }

@@ -82,7 +82,10 @@ function Test-JarvisArmed {
   $listener = $false
   try { $t=[Net.Sockets.TcpClient]::new(); $t.Connect('127.0.0.1',4179); $t.Close(); $listener=$true } catch {}
   $orb = [bool](Get-Process orb-overlay -ErrorAction SilentlyContinue)
-  return ($listener -and $orb)
+  # also require a live supervisor, so a dead supervisor (orb unmanaged) re-arms
+  $supervisor = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object { $_.CommandLine -like '*\jarvis.ps1*' }).Count -gt 0
+  return ($listener -and $orb -and $supervisor)
 }
 
 function Start-BootBrother {
