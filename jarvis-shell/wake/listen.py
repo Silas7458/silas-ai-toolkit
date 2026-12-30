@@ -70,10 +70,16 @@ def acquire_single_instance():
 
 
 LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jarvis.log")
+LOG_MAX = 500_000  # bytes; keep the log bounded so it never fills the disk
 
 
 def log_line(msg):
     try:
+        if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > LOG_MAX:
+            with open(LOG_PATH, "r", encoding="ascii", errors="replace") as f:
+                data = f.read()
+            with open(LOG_PATH, "w", encoding="ascii", errors="replace") as f:
+                f.write(data[-200_000:])  # keep the most recent tail
         with open(LOG_PATH, "a", encoding="ascii", errors="replace") as f:
             f.write(time.strftime("%Y-%m-%d %H:%M:%S") + " [listen] " + msg + "\n")
     except Exception:
