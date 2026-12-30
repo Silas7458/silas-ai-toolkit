@@ -8,3 +8,5 @@ overlay-app/target/
 wake/target.json
 wake/.call-active
 wake/.orb-close
+wake/voiceprint.npy
+wake/models/*.onnx

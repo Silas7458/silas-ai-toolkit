@@ -16,11 +16,14 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 
 import numpy as np
 import sounddevice as sd
 from openwakeword.model import Model
 from websockets.sync.server import serve
+
+import speaker  # local: offline speaker verification (fail-open)
 
 # --inject: on wake, also type /voice call into the Brother terminal via
 # inject.ps1 (opt-in, so the wake word never sends surprise keystrokes).
@@ -101,6 +104,14 @@ def fire_injector():
 GREET = "--greet" in sys.argv
 GREETING = "Hey Silas."
 
+# Speaker gate: only wake for Silas's ENROLLED voice (speaker.py), so the TV,
+# music, or another person can't open a call. On by default; disable with
+# --no-speaker. Loaded once; FAIL-OPEN if not enrolled or the model is missing.
+SPEAKER_GATE = "--no-speaker" not in sys.argv
+SPEAKER_THRESHOLD = float(os.environ.get("JARVIS_SPEAKER_THRESHOLD", "0.5"))
+_voiceprint = speaker.load_voiceprint() if SPEAKER_GATE else None
+AUDIO_RING = deque(maxlen=25)   # ~2s of recent 80ms blocks, snapshotted on wake
+
 
 def speak_blocking(text):
     # Speak and WAIT until the TTS finishes (subprocess.run blocks). Run only on
@@ -115,7 +126,19 @@ def speak_blocking(text):
         print(f"greet failed: {e}", flush=True)
 
 
-def handle_wake():
+def handle_wake(wav=None, score=0.0):
+    # SPEAKER GATE: if a voiceprint is enrolled, only proceed when the wake came
+    # from Silas's voice. Fail-open (proceed) whenever we cannot decide.
+    if SPEAKER_GATE and _voiceprint is not None and wav is not None:
+        decision, sim = speaker.verify(wav, _voiceprint, SPEAKER_THRESHOLD)
+        if decision is False:
+            print(f"WAKE rejected - not your voice (sim {sim:.2f} < {SPEAKER_THRESHOLD})", flush=True)
+            log_line(f"wake IGNORED - voice {sim:.2f} < {SPEAKER_THRESHOLD} (not the enrolled speaker)")
+            return
+        if decision is True:
+            log_line(f"wake voice-matched (sim {sim:.2f})")
+    # Only now does the orb react - so it ignores the TV / other voices too.
+    broadcast({"type": "wake", "score": round(score, 3)})
     # Greeting first, and it FINISHES before the call starts, so the spoken
     # "Hey Silas" never bleeds into the voice call's speech recognizer. Then the
     # call is typed into the Brother terminal.
@@ -202,6 +225,7 @@ def main():
         with level_lock:
             # mic runs much quieter than loopback, so a high gain to match
             mic_level = rms_level(mono.astype(np.float32) / 32768.0, 18.0)
+        AUDIO_RING.append(mono.copy())   # recent audio for the speaker gate
         scores = model.predict(mono)
         s = float(scores.get("hey_jarvis", 0.0))
         now = time.time()
@@ -223,12 +247,18 @@ def main():
             suppressed = 0
             last_fire = now
             print(f"WAKE  (hey jarvis {s:.2f})", flush=True)
-            log_line(f"WAKE score={s:.3f} -> greet + /voice call")
-            broadcast({"type": "wake", "score": round(s, 3)})
-            # greet + inject run on a worker so the audio callback stays live
-            threading.Thread(target=handle_wake, daemon=True).start()
+            log_line(f"WAKE score={s:.3f} -> speaker-check + greet + /voice call")
+            # snapshot the recent audio (the "Hey Jarvis" utterance) for the
+            # speaker gate; greet + inject run on a worker so the callback stays live
+            recent = np.concatenate(list(AUDIO_RING)).astype(np.int16) if len(AUDIO_RING) else None
+            threading.Thread(target=handle_wake, args=(recent, s), daemon=True).start()
 
     print(f"inject mode: {'ON - wake types /voice call into the Brother terminal' if INJECT else 'off (orb only)'}", flush=True)
+    _gate = ("ON (enrolled) - wakes only for your voice"
+             if (SPEAKER_GATE and _voiceprint is not None and speaker.available())
+             else ("not enrolled yet (run enroll.cmd) - wakes for any voice" if SPEAKER_GATE else "OFF (--no-speaker)"))
+    print(f"speaker gate: {_gate}", flush=True)
+    log_line(f"speaker gate: {_gate}")
     # loopback capture of system output (Brother's voice) via soundcard (WASAPI),
     # so the orb pulses when he speaks. Runs in its own thread (blocking record).
     def loopback_thread():
