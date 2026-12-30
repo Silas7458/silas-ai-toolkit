@@ -22,7 +22,9 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const CALL: &str = "/voice call";
-const PROMPT: char = '\u{276f}'; // the prompt arrow
+// The prompt arrow. Claude Code draws a plain ">" in a window that Windows opened
+// from an icon (no WT_SESSION setting), which is how Jarvis opens one.
+const PROMPT: [char; 2] = ['\u{276f}', '>'];
 const RULE: char = '\u{2500}'; // the line above and below the prompt box
 
 // A process can be attached to one console at a time.
@@ -88,7 +90,7 @@ pub fn prompt_in(lines: &[String]) -> Option<String> {
             continue;
         }
         let end = (i + 1..lines.len()).find(|&j| is_rule(&lines[j]))?;
-        let mut text = line.trim_start_matches(PROMPT).to_string();
+        let mut text = line.strip_prefix(PROMPT).unwrap_or(line).to_string();
         for more in &lines[i + 1..end] {
             text.push('\n');
             text.push_str(more.trim());
@@ -314,6 +316,15 @@ mod tests {
         assert_eq!(prompt_in(&s(&["hi", "---", ">\u{a0}/voice call", "---", " bar"])).as_deref(), Some("/voice call"));
         assert_eq!(prompt_in(&s(&["---", ">", "---"])).as_deref(), Some(""));
         assert_eq!(prompt_in(&s(&["---", "> one", "  two", "---"])).as_deref(), Some("one\ntwo"));
+    }
+    #[test]
+    fn reads_a_plain_arrow_too() {
+        let p = |l: &[&str]| prompt_in(&l.iter().map(|x| x.replace("---", "\u{2500}\u{2500}\u{2500}")).collect::<Vec<_>>());
+        assert_eq!(p(&["hi", "---", ">", "---", " bar"]).as_deref(), Some(""));
+        assert_eq!(p(&["---", ">\u{a0}/voice call", "---"]).as_deref(), Some("/voice call"));
+        assert_eq!(p(&["---", "> > quoted", "---"]).as_deref(), Some("> quoted"));
+        assert_eq!(p(&["---", " Do you want to proceed?", " > 1. Yes", "   2. No"]), None);
+        assert_eq!(p(&["> /voice call", "  output"]), None);
     }
     #[test]
     fn knows_when_a_call_is_on() {

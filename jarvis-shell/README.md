@@ -45,6 +45,9 @@ Send the output to a file or pipe; the program has no console of its own.
 
 ## Findings
 - `/voice` works only in an interactive terminal, so the trigger has to be typed.
+- Claude Code draws its prompt arrow as a plain `>` when `WT_SESSION` is not set, which
+  is the case in any window Windows opens from an icon. Both arrows are recognized.
+  Test cold starts from explorer, not from a shell that already has that setting.
 - Hang up is Ctrl+X then H. With no call on, those keys do nothing.
 - `GetConsoleWindow` after `AttachConsole` gives a hidden window whose root owner is
   the real Windows Terminal window. That ties a claude.exe to its window with no
