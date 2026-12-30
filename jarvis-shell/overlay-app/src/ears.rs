@@ -12,7 +12,7 @@ use sherpa_onnx::{KeywordSpotter, KeywordSpotterConfig, OnlineStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -26,6 +26,7 @@ pub enum Sound {
     FromSpeakers(Phrase),
     Level(f32, f32),
     Mic(bool),
+    Took(u128), // milliseconds from the click to the first sound
 }
 
 // Phrases, spelled in the model's word pieces (the escaped mark starts a word).
@@ -55,6 +56,13 @@ pub fn spotter(model: &Path) -> Option<KeywordSpotter> {
         return None;
     }
     KeywordSpotter::create(&c)
+}
+
+/// The phrase model, loaded once and kept, so a click does not wait for it.
+/// Loading it does not touch the microphone.
+pub fn ready(model: &Path) -> Option<&'static KeywordSpotter> {
+    static MODEL: OnceLock<Option<KeywordSpotter>> = OnceLock::new();
+    MODEL.get_or_init(|| spotter(model)).as_ref()
 }
 
 /// Listens to one continuous sound source.
@@ -179,8 +187,9 @@ impl Ears {
 }
 
 fn listen(model: &Path, stop: &AtomicBool, tell: impl Fn(Sound)) {
+    let asked = Instant::now();
     let stopped = || stop.load(Ordering::Relaxed);
-    let Some(k) = spotter(model) else {
+    let Some(k) = ready(model) else {
         tell(Sound::Mic(false));
         return;
     };
@@ -205,17 +214,20 @@ fn listen(model: &Path, stop: &AtomicBool, tell: impl Fn(Sound)) {
                 Ok((true, a)) => {
                     last_sound = Instant::now();
                     if working != Some(true) {
+                        if working.is_none() {
+                            tell(Sound::Took(asked.elapsed().as_millis()));
+                        }
                         working = Some(true);
                         tell(Sound::Mic(true));
                     }
                     m = m.max(level(&a, 18.0));
-                    if let Some(p) = mic_ear.hear(&k, &a) {
+                    if let Some(p) = mic_ear.hear(k, &a) {
                         pending = Some((p, Instant::now()));
                     }
                 }
                 Ok((false, a)) => {
                     o = o.max(level(&a, 3.0));
-                    if let Some(p) = out_ear.hear(&k, &a) {
+                    if let Some(p) = out_ear.hear(k, &a) {
                         speakers = Some((p, Instant::now()));
                     }
                 }

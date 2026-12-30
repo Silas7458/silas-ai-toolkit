@@ -154,6 +154,12 @@ impl Jarvis {
         if self.orb.is_some() {
             return;
         }
+        let clicked = Instant::now();
+        // microphone first: it is live while the orb is still being drawn
+        let tell = self.tell.clone();
+        let ears = Ears::open(home().join("model"), move |s| {
+            let _ = tell.send_event(Ev::Sound(s));
+        });
         let window = match WindowBuilder::new()
             .with_title("Jarvis")
             .with_inner_size(LogicalSize::new(SIZE, SIZE))
@@ -195,10 +201,7 @@ impl Jarvis {
             Err(e) => return log(&format!("orb page failed: {e}")),
         };
         window.set_visible(true);
-        let tell = self.tell.clone();
-        let ears = Ears::open(home().join("model"), move |s| {
-            let _ = tell.send_event(Ev::Sound(s));
-        });
+        log(&format!("orb drawn {} ms after the click", clicked.elapsed().as_millis()));
         self.orb = Some(Orb { view, window, _ears: ears, cancel: Arc::new(AtomicBool::new(false)) });
         self.phase = Phase::Idle;
         self.mic_ok = true;
@@ -313,6 +316,7 @@ impl Jarvis {
                 _ => {}
             },
             Ev::Sound(Sound::Level(m, o)) => self.script(&format!("jarvisSound({m:.3},{o:.3})")),
+            Ev::Sound(Sound::Took(ms)) => log(&format!("listening {ms} ms after the click")),
             Ev::Sound(Sound::Mic(ok)) => {
                 log(if ok { "microphone working" } else { "microphone NOT working, retrying" });
                 self.mic_ok = ok;
@@ -384,6 +388,7 @@ fn check(args: &[String]) -> bool {
                     Ok(Sound::Level(m, o)) => (mic, out) = (mic.max(m), out.max(o)),
                     Ok(Sound::Heard(p)) => println!("heard {p:?}"),
                     Ok(Sound::FromSpeakers(p)) => println!("ignored {p:?} from the speakers"),
+                    Ok(Sound::Took(ms)) => println!("listening after {ms} ms"),
                     Ok(Sound::Mic(ok)) => println!("microphone working: {ok}"),
                     Err(_) => {}
                 }
@@ -453,6 +458,7 @@ fn main() {
                 }
                 log(if jarvis.tray.is_some() { "started in the tray, microphone off" } else { "could not add the tray icon" });
                 jarvis.refresh(None);
+                std::thread::spawn(|| ears::ready(&home().join("model")).is_some());
             }
             Event::UserEvent(ev) => jarvis.on(ev, target, flow),
             _ => {}
