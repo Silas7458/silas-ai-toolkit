@@ -31,7 +31,7 @@ CREATE_NO_WINDOW = 0x08000000
 # inject.ps1 sets this marker when a call starts and clears it on hangup. While
 # it is fresh, the wake word is suppressed so a call cannot be double-triggered.
 CALL_FLAG = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".call-active")
-CALL_STALE_S = 1800  # ignore a marker older than this (missed-hangup safety net)
+CALL_STALE_S = 900  # ignore a marker older than this (missed-hangup safety net)
 
 
 def call_active():
@@ -191,9 +191,10 @@ def main():
     print(f"wake socket on ws://{WS_HOST}:{WS_PORT}", flush=True)
 
     last_fire = 0.0
+    suppressed = 0   # consecutive wakes ignored because a call looked active
 
     def callback(indata, frames, time_info, status):
-        nonlocal last_fire
+        nonlocal last_fire, suppressed
         if status:
             print(f"audio status: {status}", file=sys.stderr, flush=True)
         mono = indata[:, 0] if indata.ndim > 1 else indata
@@ -206,8 +207,20 @@ def main():
         now = time.time()
         if s >= THRESHOLD and (now - last_fire) > REFRACTORY_S:
             if call_active():
-                log_line("wake ignored - call already active")
-                return  # a call is already up - ignore the wake word until it ends
+                suppressed += 1
+                last_fire = now  # debounce, but count the attempt
+                log_line(f"wake ignored - call active (attempt {suppressed})")
+                if suppressed < 2:
+                    return
+                # the user keeps asking -> the marker is almost certainly stale
+                # (a call that never started, or ended without the orb x). Clear it
+                # and fire, so a stuck marker can never lock the wake word out.
+                try:
+                    os.remove(CALL_FLAG)
+                except Exception:
+                    pass
+                log_line("repeated wakes -> cleared stale call marker, firing")
+            suppressed = 0
             last_fire = now
             print(f"WAKE  (hey jarvis {s:.2f})", flush=True)
             log_line(f"WAKE score={s:.3f} -> greet + /voice call")

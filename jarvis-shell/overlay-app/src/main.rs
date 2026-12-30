@@ -45,6 +45,14 @@ const INJECT_PS1: &str = "C:\\Users\\silas\\silas-ai-toolkit\\jarvis-shell\\wake
 // Written right before a DELIBERATE close (right-click) so the launcher can tell
 // a real shutdown from a crash: no sentinel => crash => restart the orb, keep the mic.
 const ORB_CLOSE_FLAG: &str = "C:\\Users\\silas\\silas-ai-toolkit\\jarvis-shell\\wake\\.orb-close";
+const JARVIS_LOG: &str = "C:\\Users\\silas\\silas-ai-toolkit\\jarvis-shell\\wake\\jarvis.log";
+
+fn log_orb(msg: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(JARVIS_LOG) {
+        use std::io::Write;
+        let _ = writeln!(f, "[orb] {}", msg);
+    }
+}
 
 fn main() -> wry::Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -61,7 +69,10 @@ fn main() -> wry::Result<()> {
         .build(&event_loop)
         .expect("failed to build window");
 
-    // never take keyboard focus (see make_no_activate above)
+    // Keep the orb from holding the foreground (proven: this is what lets the
+    // call land in the terminal; with_focused(false) alone does NOT prevent it).
+    // Mouse clicks still reach a no-activate window (NOACTIVATE blocks keyboard
+    // activation, not mouse routing).
     make_no_activate(window.hwnd());
 
     // Position bottom-right using the monitor the window actually landed on
@@ -82,17 +93,25 @@ fn main() -> wry::Result<()> {
 
     let _webview = WebViewBuilder::new()
         .with_url(URL)
-        .with_ipc_handler(move |req| match req.body().as_str() {
-            "drag" => {
-                let _ = proxy.send_event(UserEvent::Drag);
+        .with_ipc_handler(move |req| {
+            let body = req.body().as_str();
+            // log every control the webview sends, so a click that does (or does
+            // not) reach the orb is visible in jarvis.log
+            if body == "hangup" || body == "close" {
+                log_orb(&format!("ipc: {}", body));
             }
-            "hangup" => {
-                let _ = proxy.send_event(UserEvent::Hangup);
+            match body {
+                "drag" => {
+                    let _ = proxy.send_event(UserEvent::Drag);
+                }
+                "hangup" => {
+                    let _ = proxy.send_event(UserEvent::Hangup);
+                }
+                "close" => {
+                    let _ = proxy.send_event(UserEvent::Close);
+                }
+                _ => {}
             }
-            "close" => {
-                let _ = proxy.send_event(UserEvent::Close);
-            }
-            _ => {}
         })
         .build(&window)?;
 
@@ -103,7 +122,7 @@ fn main() -> wry::Result<()> {
                 let _ = window.drag_window();
             }
             Event::UserEvent(UserEvent::Hangup) => {
-                // end the call only: type /voice hangup into the Brother terminal
+                // end the call only: inject.ps1 maps "/voice hangup" to the Ctrl+X H hotkey
                 let _ = std::process::Command::new("powershell")
                     .args([
                         "-NoProfile",
@@ -138,6 +157,9 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                // a graceful OS close (e.g. Task Manager "end task") is deliberate:
+                // mark it so the launcher tears down instead of resurrecting the orb
+                let _ = std::fs::write(ORB_CLOSE_FLAG, "1");
                 *control_flow = ControlFlow::Exit;
             }
             _ => {}

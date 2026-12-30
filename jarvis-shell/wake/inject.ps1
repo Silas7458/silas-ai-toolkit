@@ -78,6 +78,27 @@ $topClaude = @($claude | Where-Object {
 })
 $brotherCount = $topClaude.Count
 
+# No Brother process at all means nothing can receive the call - even if a stale
+# terminal window lingers (e.g. the boot Brother's claude exited, leaving a cmd
+# prompt titled Brother-Jarvis). Self-heal by launching a Brother instead of
+# typing into a dead window. Guarded so a rapid second wake can't stack launches.
+if ($brotherCount -eq 0) {
+  $boot = Join-Path $PSScriptRoot "boot-jarvis.ps1"
+  $bootRunning = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object { $_.CommandLine -like '*boot-jarvis.ps1*' }).Count -gt 0
+  if ($bootRunning) {
+    Say "no Brother yet - one is already starting; say 'Hey Jarvis' again in a moment."
+    exit 6
+  } elseif (Test-Path $boot) {
+    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',$boot
+    Say "no Brother running - launched one; say 'Hey Jarvis' again once it is up."
+    exit 6
+  } else {
+    Say "no Brother running and boot-jarvis.ps1 not found - cannot self-heal."
+    exit 7
+  }
+}
+
 # ---- resolve the target window ----
 $targetHwnd = [IntPtr]::Zero
 $targetTitle = ""
@@ -106,30 +127,19 @@ if (-not $TitleMatch -and (Test-Path $pinPath)) {
 # 2) title fallback (only if no valid pin)
 if ($targetHwnd -eq [IntPtr]::Zero) {
   [Inj]::Scan()
-  $matches = @()
-  for ($i=0; $i -lt [Inj]::H.Count; $i++) { if ([Inj]::T[$i] -like "*$key*") { $matches += ,@([Inj]::H[$i], [Inj]::T[$i]) } }
-  if ($matches.Count -eq 1) {
-    $targetHwnd = $matches[0][0]; $targetTitle = $matches[0][1]; $path = "title match '$key'"
-  } elseif ($matches.Count -gt 1) {
-    Say "REFUSE: $($matches.Count) windows match '$key' - ambiguous, not typing. Close all but the Brother terminal, then re-arm jarvis."
-    foreach ($m in $matches) { Say ("  - " + $m[1]) }
+  $hits = @()
+  for ($i=0; $i -lt [Inj]::H.Count; $i++) { if ([Inj]::T[$i] -like "*$key*") { $hits += ,@([Inj]::H[$i], [Inj]::T[$i]) } }
+  if ($hits.Count -eq 1) {
+    $targetHwnd = $hits[0][0]; $targetTitle = $hits[0][1]; $path = "title match '$key'"
+  } elseif ($hits.Count -gt 1) {
+    Say "REFUSE: $($hits.Count) windows match '$key' - ambiguous, not typing. Close all but the Brother terminal, then re-arm jarvis."
+    foreach ($m in $hits) { Say ("  - " + $m[1]) }
     exit 3
   }
 }
 
-# nothing resolved
+# nothing resolved (a Brother process exists but its window can't be identified)
 if ($targetHwnd -eq [IntPtr]::Zero) {
-  if ($brotherCount -eq 0) {
-    # self-heal: no Brother running at all. Bring one up (do NOT type now - it
-    # takes a few seconds to start). The next "Hey Jarvis" lands the call. Only
-    # ever launches when zero Brothers exist, so it can never make a duplicate.
-    $boot = Join-Path $PSScriptRoot "boot-jarvis.ps1"
-    if (Test-Path $boot) {
-      Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',$boot
-      Say "no Brother running - launched one; say 'Hey Jarvis' again once it is up."
-      exit 6
-    }
-  }
   Say "REFUSE: could not identify the Brother terminal (no valid pin, no title match for '$key'). Re-arm jarvis from the Brother window. NOT typing."
   exit 4
 }

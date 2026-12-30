@@ -120,8 +120,9 @@ while ($true) {
   $overlay.WaitForExit()
   if (Test-Path $closeFlag) { Remove-Item $closeFlag -Force -ErrorAction SilentlyContinue; break }  # deliberate close
   $up = ((Get-Date) - $t0).TotalSeconds
-  $crashes++
-  if ($crashes -ge 5 -and $up -lt 5) { break }   # fast crash loop - stop, tear down
+  if ($up -ge 5) { $crashes = 0 }                 # a healthy run resets the counter
+  else { $crashes++ }
+  if ($crashes -ge 5) { break }                   # 5 CONSECUTIVE fast crashes - give up
   Start-Sleep -Milliseconds 800                   # crashed - restart the orb; mic stays up
 }
 

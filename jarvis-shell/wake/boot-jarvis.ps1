@@ -4,7 +4,7 @@
 # duplicate Brother and never double-arms. ASCII only.
 #
 # Identity: the boot Brother is a Windows Terminal window with a FIXED title
-# ("Brother - Jarvis") that Claude cannot overwrite (--suppressApplicationTitle),
+# ("Brother-Jarvis") that Claude cannot overwrite (--suppressApplicationTitle),
 # so inject.ps1 can always find it by both its pinned handle and its title.
 
 param(
@@ -22,6 +22,17 @@ $HOME_DIR = "C:\Users\silas"
 $logPath = Join-Path $here "jarvis.log"
 function Log($m) { try { "$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) [boot] $m" | Add-Content -LiteralPath $logPath -Encoding ASCII } catch {} }
 Log "boot-jarvis start (dummy=$DummyBrother force=$ForceLaunch)"
+
+# Single-instance: never let two boot-jarvis runs (Startup + a self-heal, say)
+# race two Brothers into existence. The mutex is held until this process exits.
+$__bootMtx = New-Object System.Threading.Mutex($false, "Local\JarvisBoot")
+$gotLock = $false
+try { $gotLock = $__bootMtx.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $gotLock = $true }
+if (-not $gotLock) {
+  Log "another boot-jarvis is already running - exiting"
+  Write-Output "boot-jarvis: another instance already running - exit"
+  exit 0
+}
 
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text; using System.Collections.Generic;
