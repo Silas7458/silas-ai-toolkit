@@ -39,6 +39,7 @@ public class Inj {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetWindowThreadProcessId(IntPtr h, IntPtr pid);
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(IntPtr a, IntPtr b, bool attach);
+  [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentThreadId();
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
@@ -159,15 +160,22 @@ function Set-GentleFocus($hwnd) {
   $orig = 0
   [void][Inj]::SpiGet($SPI_GET, 0, [ref]$orig, 0)
   [void][Inj]::SpiSet($SPI_SET, 0, [IntPtr]::Zero, 0)   # timeout -> 0
+  # Attach the CALLING thread to the foreground thread (and the target thread) so
+  # Windows lets this background process steal the foreground. The old code
+  # attached foreground<->target, the WRONG pair - proven S#458: it failed to steal
+  # from another app, where current<->foreground succeeds.
+  $cur = [Inj]::GetCurrentThreadId()
   $fgw = [Inj]::GetForegroundWindow()
-  $t1 = [Inj]::GetWindowThreadProcessId($fgw, [IntPtr]::Zero)
-  $t2 = [Inj]::GetWindowThreadProcessId($hwnd, [IntPtr]::Zero)
-  if ($t1 -ne $t2) { [void][Inj]::AttachThreadInput($t1, $t2, $true) }
+  $fgT = [Inj]::GetWindowThreadProcessId($fgw, [IntPtr]::Zero)
+  $tgT = [Inj]::GetWindowThreadProcessId($hwnd, [IntPtr]::Zero)
+  if ($cur -ne $fgT) { [void][Inj]::AttachThreadInput($cur, $fgT, $true) }
+  if ($cur -ne $tgT) { [void][Inj]::AttachThreadInput($cur, $tgT, $true) }
   [Inj]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)   # ALT tap nudges input state
   [Inj]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
   [void][Inj]::BringWindowToTop($hwnd)
   [void][Inj]::SetForegroundWindow($hwnd)
-  if ($t1 -ne $t2) { [void][Inj]::AttachThreadInput($t1, $t2, $false) }
+  if ($cur -ne $tgT) { [void][Inj]::AttachThreadInput($cur, $tgT, $false) }
+  if ($cur -ne $fgT) { [void][Inj]::AttachThreadInput($cur, $fgT, $false) }
   [void][Inj]::SpiSet($SPI_SET, 0, [IntPtr][int64]$orig, 0)   # restore timeout
 }
 
@@ -176,11 +184,15 @@ function Set-GentleFocus($hwnd) {
 # this is the only thing that steals focus from another app). Minimize then
 # restore, preserving the window's maximized state so the terminal does not shrink.
 function Set-FocusKick($hwnd) {
+  # Minimize then RESTORE: the restore is what actually steals the foreground from
+  # a background trigger. For a maximized window, restore (to steal focus) THEN
+  # re-maximize - SW_MAXIMIZE straight from minimized does not reliably grab the
+  # foreground (proven S#458: a maximized terminal behind another app aborted).
   $wasMax = [Inj]::IsZoomed($hwnd)
   [void][Inj]::ShowWindow($hwnd, 6)                      # SW_MINIMIZE
   Start-Sleep -Milliseconds 150
-  if ($wasMax) { [void][Inj]::ShowWindow($hwnd, 3) }     # SW_MAXIMIZE
-  else { [void][Inj]::ShowWindow($hwnd, 9) }             # SW_RESTORE
+  [void][Inj]::ShowWindow($hwnd, 9)                      # SW_RESTORE (steals the foreground)
+  if ($wasMax) { Start-Sleep -Milliseconds 120; [void][Inj]::ShowWindow($hwnd, 3) }  # re-maximize
 }
 
 # If the target is MINIMIZED, restore it up front and let it settle. A window
