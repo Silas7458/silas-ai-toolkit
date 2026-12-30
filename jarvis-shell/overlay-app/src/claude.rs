@@ -1,0 +1,305 @@
+// claude.rs - reach a running Claude Code terminal and type into it.
+//
+// Works through the Windows console API: attach to claude.exe's own console,
+// read what is on its screen, and put keys in its input queue. No window is
+// focused, moved, or brought forward, and it works while minimized. Nothing here
+// can close a window or end a Claude Code session: the only things ever typed are
+// "/voice call" + Enter, the hang-up shortcut (Ctrl+X H), Backspace over our own
+// text, and Ctrl+S (Claude Code's own "set my draft aside / put it back").
+// ASCII only.
+
+use std::sync::Mutex;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+};
+use windows::Win32::System::Console::*;
+use windows::Win32::System::Diagnostics::ToolHelp::*;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub const CALL: &str = "/voice call";
+const PROMPT: char = '\u{276f}'; // the prompt arrow
+const RULE: char = '\u{2500}'; // the line above and below the prompt box
+
+// A process can be attached to one console at a time.
+static CONSOLE: Mutex<()> = Mutex::new(());
+
+fn on_console<T>(pid: u32, f: impl FnOnce() -> T) -> Option<T> {
+    let _one = CONSOLE.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let _ = FreeConsole();
+        AttachConsole(pid).ok()?;
+        let r = f();
+        let _ = FreeConsole();
+        Some(r)
+    }
+}
+
+fn open(name: PCWSTR) -> Option<HANDLE> {
+    const READ_WRITE: u32 = 0xC000_0000;
+    unsafe {
+        CreateFileW(
+            name,
+            READ_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        )
+        .ok()
+    }
+}
+
+/// The text currently on the terminal's screen, top to bottom.
+pub fn screen(pid: u32) -> Vec<String> {
+    on_console(pid, || unsafe {
+        let mut lines = Vec::new();
+        let Some(out) = open(w!("CONOUT$")) else { return lines };
+        let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
+        if GetConsoleScreenBufferInfo(out, &mut info).is_ok() {
+            let mut row = vec![0u16; info.dwSize.X.max(1) as usize];
+            for y in info.srWindow.Top..=info.srWindow.Bottom {
+                let mut n = 0;
+                if ReadConsoleOutputCharacterW(out, &mut row, COORD { X: 0, Y: y }, &mut n).is_ok() {
+                    lines.push(String::from_utf16_lossy(&row[..n as usize]).trim_end().to_string());
+                }
+            }
+        }
+        let _ = CloseHandle(out);
+        lines
+    })
+    .unwrap_or_default()
+}
+
+/// What is in the prompt box, or None if no prompt box is showing (still
+/// starting, or a question/permission dialog is up). The box is recognized by the
+/// rules drawn directly above and below it, so a dialog's arrow never counts.
+/// An empty box returns Claude Code's grey hint text, if it shows one.
+pub fn prompt_in(lines: &[String]) -> Option<String> {
+    let is_rule = |s: &str| s.trim_start().chars().take(3).filter(|c| *c == RULE).count() == 3;
+    for i in (1..lines.len()).rev() {
+        let line = lines[i].trim_start();
+        if !line.starts_with(PROMPT) || !is_rule(&lines[i - 1]) {
+            continue;
+        }
+        let end = (i + 1..lines.len()).find(|&j| is_rule(&lines[j]))?;
+        let mut text = line.trim_start_matches(PROMPT).to_string();
+        for more in &lines[i + 1..end] {
+            text.push('\n');
+            text.push_str(more.trim());
+        }
+        return Some(text.replace('\u{a0}', " ").trim().to_string());
+    }
+    None
+}
+
+fn prompt(pid: u32) -> Option<String> {
+    prompt_in(&screen(pid))
+}
+
+fn wait_prompt(pid: u32, limit: Duration, ok: impl Fn(&str) -> bool) -> Option<String> {
+    let t = Instant::now();
+    loop {
+        if let Some(p) = prompt(pid) {
+            if ok(&p) {
+                return Some(p);
+            }
+        }
+        if t.elapsed() > limit {
+            return None;
+        }
+        sleep(Duration::from_millis(80));
+    }
+}
+
+fn key(pid: u32, ch: char, vk: u16, ctrl: bool) {
+    on_console(pid, || unsafe {
+        let Some(inp) = open(w!("CONIN$")) else { return };
+        let rec = |down: bool| INPUT_RECORD {
+            EventType: 1, // KEY_EVENT
+            Event: INPUT_RECORD_0 {
+                KeyEvent: KEY_EVENT_RECORD {
+                    bKeyDown: BOOL(down as i32),
+                    wRepeatCount: 1,
+                    wVirtualKeyCode: vk,
+                    wVirtualScanCode: 0,
+                    uChar: KEY_EVENT_RECORD_0 { UnicodeChar: ch as u16 },
+                    dwControlKeyState: if ctrl { 0x8 } else { 0 },
+                },
+            },
+        };
+        let mut n = 0;
+        let _ = WriteConsoleInputW(inp, &[rec(true), rec(false)], &mut n);
+        let _ = CloseHandle(inp);
+    });
+    sleep(Duration::from_millis(12));
+}
+
+pub fn text(pid: u32, s: &str) {
+    s.chars().for_each(|c| key(pid, c, 0, false));
+}
+fn backspace(pid: u32, n: usize) {
+    (0..n).for_each(|_| key(pid, '\u{8}', 0x08, false));
+}
+fn stash(pid: u32) {
+    key(pid, '\u{13}', 0x53, true); // Ctrl+S
+}
+
+/// Type a slash command and press Enter, only once the prompt box shows exactly
+/// that command. A half-written message is set aside first and put back after.
+fn run_command(pid: u32, cmd: &str) -> Result<(), String> {
+    let before = prompt(pid).ok_or("Claude Code is not at its prompt")?;
+    let shows = |p: &str| p.contains(cmd);
+    text(pid, cmd);
+    let typed = wait_prompt(pid, Duration::from_secs(3), shows).ok_or("Claude Code did not take the text")?;
+    let mut draft = None;
+    if typed != cmd {
+        // something was already in the box
+        backspace(pid, cmd.chars().count());
+        wait_prompt(pid, Duration::from_secs(2), |p| p == before).ok_or("could not set your draft aside")?;
+        stash(pid);
+        wait_prompt(pid, Duration::from_secs(2), |p| p != before).ok_or("could not set your draft aside")?;
+        draft = Some(before);
+        text(pid, cmd);
+        if wait_prompt(pid, Duration::from_secs(3), |p| p == cmd).is_none() {
+            backspace(pid, cmd.chars().count());
+            stash(pid);
+            return Err("could not clear the prompt box".into());
+        }
+    }
+    sleep(Duration::from_millis(250)); // so Enter is not mistaken for part of a paste
+    key(pid, '\r', 0x0D, false);
+    let gone = Instant::now();
+    while prompt(pid).as_deref() == Some(cmd) {
+        if gone.elapsed() > Duration::from_secs(3) {
+            return Err("Claude Code did not run the command".into());
+        }
+        sleep(Duration::from_millis(80));
+    }
+    if let Some(d) = draft {
+        // Claude Code may put the draft back by itself; only ask if it did not
+        if wait_prompt(pid, Duration::from_millis(1200), |p| p == d).is_none() {
+            stash(pid);
+        }
+    }
+    Ok(())
+}
+
+/// Every claude.exe that sits in a terminal window you can see (minimized counts).
+fn consoles() -> Vec<(u32, isize)> {
+    let mut pids = Vec::new();
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let mut more = Process32FirstW(snap, &mut e).is_ok();
+            while more {
+                let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+                if String::from_utf16_lossy(&e.szExeFile[..len]).eq_ignore_ascii_case("claude.exe") {
+                    pids.push(e.th32ProcessID);
+                }
+                more = Process32NextW(snap, &mut e).is_ok();
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+    pids.into_iter()
+        .filter_map(|pid| {
+            on_console(pid, || unsafe {
+                let root = GetAncestor(GetConsoleWindow(), GA_ROOTOWNER);
+                (!root.is_invalid() && IsWindowVisible(root).as_bool()).then_some((pid, root.0 as isize))
+            })
+            .flatten()
+        })
+        .collect()
+}
+
+/// The Claude Code window used most recently (front-most in window order).
+/// `skip` lets a check leave already-open windows alone.
+pub fn last_used(skip: &[u32]) -> Option<u32> {
+    let mut all = consoles();
+    all.retain(|(pid, _)| !skip.contains(pid));
+    unsafe {
+        let mut h = GetTopWindow(HWND::default()).ok();
+        while let Some(w) = h {
+            if let Some((pid, _)) = all.iter().find(|(_, root)| *root == w.0 as isize) {
+                return Some(*pid);
+            }
+            h = GetWindow(w, GW_HWNDNEXT).ok();
+        }
+    }
+    all.first().map(|(pid, _)| *pid)
+}
+
+/// Same as clicking the "Claude Code IDE (2)" icon in the taskbar.
+fn launch() -> Result<(), String> {
+    let roam = std::env::var("APPDATA").unwrap_or_default();
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    let icons = [
+        format!("{roam}\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\Claude Code IDE (2).lnk"),
+        format!("{home}\\Desktop\\Claude Code IDE.lnk"),
+    ];
+    let icon = icons.iter().find(|p| std::path::Path::new(p).exists()).ok_or("the Claude Code IDE icon is missing")?;
+    let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(icon.as_str()), None, None, SW_SHOWNORMAL) };
+    if r.0 as isize > 32 { Ok(()) } else { Err("the Claude Code IDE icon did not open".into()) }
+}
+
+/// Use the open Claude Code window, or open one, then run `cmd` in it.
+/// `cancelled` is checked before anything is typed. Returns the process used.
+pub fn start(cmd: &str, skip: &[u32], cancelled: impl Fn() -> bool) -> Result<u32, String> {
+    let (pid, patience) = match last_used(skip) {
+        Some(pid) => (pid, 3),
+        None => {
+            launch()?;
+            let t = Instant::now();
+            loop {
+                sleep(Duration::from_millis(300));
+                if let Some(pid) = last_used(skip) {
+                    break (pid, 40);
+                }
+                if t.elapsed() > Duration::from_secs(20) {
+                    return Err("Claude Code did not open".into());
+                }
+            }
+        }
+    };
+    wait_prompt(pid, Duration::from_secs(patience), |_| true).ok_or("Claude Code is waiting on something in its window")?;
+    if patience > 3 {
+        sleep(Duration::from_millis(700)); // fresh window: let it finish drawing
+    }
+    if cancelled() {
+        return Err("cancelled".into());
+    }
+    run_command(pid, cmd).map(|_| pid)
+}
+
+/// Hang up the voice call (Ctrl+X then H). The Claude Code session is untouched.
+pub fn hang_up(pid: u32) {
+    key(pid, '\u{18}', 0x58, true);
+    sleep(Duration::from_millis(90));
+    key(pid, 'h', 0x48, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prompt_in;
+    fn s(l: &[&str]) -> Vec<String> {
+        l.iter().map(|x| x.replace("---", "\u{2500}\u{2500}\u{2500}\u{2500}").replace('>', "\u{276f}")).collect()
+    }
+    #[test]
+    fn reads_the_prompt_box() {
+        assert_eq!(prompt_in(&s(&["hi", "---", ">\u{a0}/voice call", "---", " bar"])).as_deref(), Some("/voice call"));
+        assert_eq!(prompt_in(&s(&["---", ">", "---"])).as_deref(), Some(""));
+        assert_eq!(prompt_in(&s(&["---", "> one", "  two", "---"])).as_deref(), Some("one\ntwo"));
+    }
+    #[test]
+    fn a_dialog_or_old_message_is_not_the_prompt() {
+        assert_eq!(prompt_in(&s(&["---", " Do you want to proceed?", " > 1. Yes", "   2. No"])), None);
+        assert_eq!(prompt_in(&s(&["> /voice call", "  output"])), None);
+        assert_eq!(prompt_in(&[]), None);
+    }
+}

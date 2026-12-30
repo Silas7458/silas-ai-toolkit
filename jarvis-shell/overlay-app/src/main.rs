@@ -1,167 +1,442 @@
-// orb-overlay - a small, frameless, always-on-top, no-taskbar floating orb.
-// Draggable (press anywhere) and closeable (x button), pinned bottom-right.
-// Replaces the Chrome hack that would not hold always-on-top on Windows.
-// ASCII only.
-#![windows_subsystem = "windows"] // no console window
+// Jarvis - a tray icon that brings up the orb; the orb starts and ends Claude
+// Code's /voice call.
+//
+//   sign-in              one tray icon. No orb, microphone off.
+//   click the tray icon  orb appears, microphone on, listening for "Hey Jarvis".
+//   "Hey Jarvis"         /voice call in the open Claude Code window (opens the
+//   or click the orb     Claude Code IDE icon first if none is open).
+//   "Goodbye Jarvis"     hangs up the CALL, orb back to the tray, microphone off.
+//   or the x             The Claude Code session is never touched.
+//
+// One program, no helpers. ASCII only.
+#![windows_subsystem = "windows"]
 
-use tao::dpi::{LogicalPosition, LogicalSize};
-use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder};
+mod claude;
+mod ears;
+
+use ears::{Ears, Phrase, Sound};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
+use tao::event::{Event, StartCause};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
-use tao::window::WindowBuilder;
-use wry::WebViewBuilder;
+use tao::window::{Window, WindowBuilder};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND};
+use windows::Win32::Media::Speech::{ISpVoice, SpVoice};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE};
+use wry::{WebView, WebViewBuilder};
 
-// Make the orb a no-activate overlay: it stays visible and clickable, but it
-// NEVER takes keyboard focus. Without this the always-on-top orb holds the
-// foreground and the wake listener cannot focus the Brother terminal to type
-// /voice call (proven S#458: SetForegroundWindow/SwitchToThisWindow both fail
-// against it).
-const GWL_EXSTYLE: i32 = -20;
-const WS_EX_NOACTIVATE: isize = 0x0800_0000;
-#[link(name = "user32")]
-extern "system" {
-    fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
-    fn SetWindowLongPtrW(hwnd: isize, index: i32, new: isize) -> isize;
+const SIZE: f64 = 110.0;
+
+enum Ev {
+    Page(String),
+    Sound(Sound),
+    Call(Result<u32, String>),
+    TrayClick,
+    Menu(String),
 }
-fn make_no_activate(hwnd: isize) {
+
+fn home() -> PathBuf {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default()
+}
+
+/// Events only (never sound, never what is on screen); kept small.
+fn log(msg: &str) {
+    use std::io::Write;
+    let path = home().join("jarvis.log");
+    let big = std::fs::metadata(&path).is_ok_and(|m| m.len() > 200_000);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).write(true).append(!big).truncate(big).open(path) {
+        let t = unsafe { GetLocalTime() };
+        let _ = writeln!(f, "{}-{:02}-{:02} {:02}:{:02}:{:02} {msg}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    }
+}
+
+/// Say something out loud and wait until it is finished.
+fn say(text: &str) {
     unsafe {
-        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE);
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if let Ok(v) = CoCreateInstance::<_, ISpVoice>(&SpVoice, None, CLSCTX_ALL) {
+            let _ = v.Speak(&HSTRING::from(text), 0, None);
+        }
     }
 }
 
-const URL: &str = "http://localhost:4178/overlay.html";
-const W: f64 = 110.0; // pet-sized
-const H: f64 = 110.0;
-
-#[derive(Debug)]
-enum UserEvent {
-    Drag,
-    Hangup, // x button: end the voice call, leave everything else running
-    Close,  // right-click: fully close the orb
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Off,
+    Ready,
+    Call,
 }
 
-const INJECT_PS1: &str = "C:\\Users\\silas\\silas-ai-toolkit\\jarvis-shell\\wake\\inject.ps1";
-// Written right before a DELIBERATE close (right-click) so the launcher can tell
-// a real shutdown from a crash: no sentinel => crash => restart the orb, keep the mic.
-const ORB_CLOSE_FLAG: &str = "C:\\Users\\silas\\silas-ai-toolkit\\jarvis-shell\\wake\\.orb-close";
-const JARVIS_LOG: &str = "C:\\Users\\silas\\silas-ai-toolkit\\jarvis-shell\\wake\\jarvis.log";
-
-fn log_orb(msg: &str) {
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(JARVIS_LOG) {
-        use std::io::Write;
-        let _ = writeln!(f, "[orb] {}", msg);
-    }
-}
-
-fn main() -> wry::Result<()> {
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let proxy = event_loop.create_proxy();
-
-    let window = WindowBuilder::new()
-        .with_title("Brother Orb")
-        .with_inner_size(LogicalSize::new(W, H))
-        .with_decorations(false)
-        .with_resizable(false)
-        .with_always_on_top(true)
-        .with_skip_taskbar(true)
-        .with_focused(false) // do not steal focus when the orb appears
-        .build(&event_loop)
-        .expect("failed to build window");
-
-    // Keep the orb from holding the foreground (proven: this is what lets the
-    // call land in the terminal; with_focused(false) alone does NOT prevent it).
-    // Mouse clicks still reach a no-activate window (NOACTIVATE blocks keyboard
-    // activation, not mouse routing).
-    make_no_activate(window.hwnd());
-
-    // Position bottom-right using the monitor the window actually landed on
-    // (primary_monitor() can be None before a window exists -> was centering it).
-    if let Some(m) = window.current_monitor() {
-        let s = m.size();
-        let f = m.scale_factor();
-        let mp = m.position();
-        let lw = s.width as f64 / f;
-        let lh = s.height as f64 / f;
-        let ox = mp.x as f64 / f;
-        let oy = mp.y as f64 / f;
-        window.set_outer_position(LogicalPosition::new(
-            ox + lw - W - 16.0,
-            oy + lh - H - 52.0, // clear the taskbar
-        ));
-    }
-
-    let _webview = WebViewBuilder::new()
-        .with_url(URL)
-        .with_ipc_handler(move |req| {
-            let body = req.body().as_str();
-            // log every control the webview sends, so a click that does (or does
-            // not) reach the orb is visible in jarvis.log
-            if body == "hangup" || body == "close" {
-                log_orb(&format!("ipc: {}", body));
+/// A small glowing ball: grey = microphone off, blue = listening, white-hot = on a call.
+fn icon(look: Look) -> Icon {
+    const N: i32 = 32;
+    let (edge, core) = match look {
+        Look::Off => ([92, 100, 112], [150, 158, 170]),
+        Look::Ready => ([20, 110, 200], [90, 200, 255]),
+        Look::Call => ([40, 170, 255], [255, 255, 255]),
+    };
+    let mut px = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
+            let r = (dx * dx + dy * dy).sqrt() / 14.5;
+            let k = (1.0 - r).clamp(0.0, 1.0).powf(0.8);
+            for c in 0..3 {
+                px.push((edge[c] as f32 + (core[c] - edge[c]) as f32 * k) as u8);
             }
-            match body {
+            px.push((((1.0 - r) * 14.5 + 0.5).clamp(0.0, 1.0) * 255.0) as u8);
+        }
+    }
+    Icon::from_rgba(px, N as u32, N as u32).expect("icon")
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Idle,
+    Starting,
+    OnCall,
+}
+
+struct Orb {
+    view: WebView, // dropped before its window
+    window: Window,
+    _ears: Ears, // microphone closes with the orb
+    cancel: Arc<AtomicBool>,
+}
+
+struct Jarvis {
+    tell: EventLoopProxy<Ev>,
+    tray: Option<TrayIcon>,
+    orb: Option<Orb>,
+    phase: Phase,
+    mic_ok: bool,
+    pid: Option<u32>, // the Claude Code window the call was started in
+    spot: Option<PhysicalPosition<i32>>,
+    last_click: Option<Instant>,
+    last_hey: Option<Instant>,
+}
+
+impl Jarvis {
+    fn show(&mut self, target: &EventLoopWindowTarget<Ev>) {
+        if self.orb.is_some() {
+            return;
+        }
+        let window = match WindowBuilder::new()
+            .with_title("Jarvis")
+            .with_inner_size(LogicalSize::new(SIZE, SIZE))
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_always_on_top(true)
+            .with_skip_taskbar(true)
+            .with_focused(false)
+            .with_visible(false)
+            .build(target)
+        {
+            Ok(w) => w,
+            Err(e) => return log(&format!("orb window failed: {e}")),
+        };
+        // clickable, but never takes the keyboard away from what Silas is typing in
+        unsafe {
+            let h = HWND(window.hwnd() as *mut _);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | WS_EX_NOACTIVATE.0 as isize);
+        }
+        if let Some(p) = self.spot {
+            window.set_outer_position(p);
+        } else if let Some(m) = window.primary_monitor().or_else(|| window.current_monitor()) {
+            let (s, f, p) = (m.size(), m.scale_factor(), m.position());
+            window.set_outer_position(LogicalPosition::new(
+                (p.x as f64 + s.width as f64) / f - SIZE - 16.0,
+                (p.y as f64 + s.height as f64) / f - SIZE - 52.0,
+            ));
+        }
+        let html = include_str!("../../public/overlay.html").replace("/*BUNDLE*/", include_str!("../../public/bundle.js"));
+        let tell = self.tell.clone();
+        let view = match WebViewBuilder::new()
+            .with_html(html)
+            .with_ipc_handler(move |r| {
+                let _ = tell.send_event(Ev::Page(r.body().clone()));
+            })
+            .build(&window)
+        {
+            Ok(v) => v,
+            Err(e) => return log(&format!("orb page failed: {e}")),
+        };
+        window.set_visible(true);
+        let tell = self.tell.clone();
+        let ears = Ears::open(home().join("model"), move |s| {
+            let _ = tell.send_event(Ev::Sound(s));
+        });
+        self.orb = Some(Orb { view, window, _ears: ears, cancel: Arc::new(AtomicBool::new(false)) });
+        self.phase = Phase::Idle;
+        self.mic_ok = true;
+        self.last_hey = None;
+        log("orb shown, microphone on");
+        self.refresh(None);
+    }
+
+    /// Goodbye: hang up, put the orb away, close the microphone.
+    fn goodbye(&mut self, why: &str) {
+        let Some(orb) = self.orb.take() else { return };
+        orb.cancel.store(true, Ordering::Relaxed);
+        self.spot = orb.window.outer_position().ok();
+        drop(orb);
+        log(&format!("{why}: orb in tray, microphone off"));
+        // Also covers a call Silas started by typing: the keys go to the window he
+        // used last, and do nothing if no call is on.
+        let pid = self.pid.take();
+        if self.phase != Phase::Starting && why != "tray click" {
+            std::thread::spawn(move || {
+                if let Some(pid) = pid.or_else(|| claude::last_used(&[])) {
+                    claude::hang_up(pid);
+                }
+            });
+        }
+        self.phase = Phase::Idle;
+        self.refresh(None);
+    }
+
+    fn talk(&mut self, why: &str) {
+        let Some(orb) = &self.orb else { return };
+        if self.phase != Phase::Idle {
+            return;
+        }
+        self.phase = Phase::Starting;
+        log(&format!("{why}: starting /voice call"));
+        let (tell, cancel) = (self.tell.clone(), orb.cancel.clone());
+        std::thread::spawn(move || {
+            say("Hey Silas."); // finishes before the call opens, so the call never hears it
+            let r = claude::start(claude::CALL, &[], || cancel.load(Ordering::Relaxed));
+            if !cancel.load(Ordering::Relaxed) {
+                let _ = tell.send_event(Ev::Call(r));
+            } else if let Ok(pid) = r {
+                // Goodbye came while the call was opening. It may not be up yet, so
+                // ask twice; the hang-up keys do nothing when no call is on.
+                for _ in 0..2 {
+                    std::thread::sleep(Duration::from_millis(2000));
+                    claude::hang_up(pid);
+                }
+                log("goodbye came while the call was opening: hung up");
+            }
+        });
+        self.refresh(None);
+    }
+
+    /// Make the orb and tray icon show what is really happening.
+    fn refresh(&self, problem: Option<&str>) {
+        let (mode, look, tip) = match (&self.orb, self.phase) {
+            (None, _) => ("idle", Look::Off, "Jarvis - click to bring up the orb (microphone off)"),
+            (_, Phase::OnCall) => ("call", Look::Call, "Jarvis - on a call"),
+            (_, Phase::Starting) => ("starting", Look::Call, "Jarvis - starting the call"),
+            _ if !self.mic_ok => ("nomic", Look::Off, "Jarvis - cannot hear the microphone. Click the orb to talk."),
+            _ => ("idle", Look::Ready, "Jarvis - listening for Hey Jarvis"),
+        };
+        if let Some(t) = &self.tray {
+            let _ = t.set_icon(Some(icon(look)));
+            let _ = t.set_tooltip(Some(problem.unwrap_or(tip)));
+        }
+        self.script(&format!("jarvisMode('{}')", if problem.is_some() { "error" } else { mode }));
+    }
+
+    fn script(&self, js: &str) {
+        if let Some(o) = &self.orb {
+            let _ = o.view.evaluate_script(&format!("window.jarvisMode && {js}"));
+        }
+    }
+
+    fn on(&mut self, ev: Ev, target: &EventLoopWindowTarget<Ev>, flow: &mut ControlFlow) {
+        match ev {
+            Ev::TrayClick => {
+                // a double-click must not open and close it again
+                let again = self.last_click.is_some_and(|t| t.elapsed() < Duration::from_millis(700));
+                self.last_click = Some(Instant::now());
+                if again {
+                } else if self.orb.is_none() {
+                    self.show(target);
+                } else if self.phase == Phase::Idle {
+                    self.goodbye("tray click");
+                }
+            }
+            Ev::Menu(id) => match id.as_str() {
+                "quit" => {
+                    let busy = self.orb.is_some();
+                    self.goodbye("quit");
+                    if busy {
+                        std::thread::sleep(Duration::from_millis(600)); // let the hang-up go out
+                    }
+                    log("quit");
+                    self.tray = None;
+                    *flow = ControlFlow::Exit;
+                }
+                _ => self.show(target),
+            },
+            Ev::Page(m) => match m.as_str() {
+                "ready" => self.refresh(None),
                 "drag" => {
-                    let _ = proxy.send_event(UserEvent::Drag);
+                    if let Some(o) = &self.orb {
+                        let _ = o.window.drag_window();
+                    }
                 }
-                "hangup" => {
-                    let _ = proxy.send_event(UserEvent::Hangup);
-                }
-                "close" => {
-                    let _ = proxy.send_event(UserEvent::Close);
-                }
+                "talk" => self.talk("orb click"),
+                "goodbye" => self.goodbye("x"),
                 _ => {}
+            },
+            Ev::Sound(Sound::Level(m, o)) => self.script(&format!("jarvisSound({m:.3},{o:.3})")),
+            Ev::Sound(Sound::Mic(ok)) => {
+                log(if ok { "microphone working" } else { "microphone NOT working, retrying" });
+                self.mic_ok = ok;
+                self.refresh(None);
             }
-        })
-        .build(&window)?;
+            Ev::Sound(Sound::FromSpeakers(p)) => log(&format!("ignored {p:?}: it came from the computer's speakers")),
+            Ev::Sound(Sound::Heard(Phrase::Bye)) => self.goodbye("heard goodbye"),
+            Ev::Sound(Sound::Heard(Phrase::Hey)) => {
+                // Asking twice while a call seems to be on means it already ended
+                // some other way (hung up by keyboard), so start a new one.
+                let twice = self.last_hey.is_some_and(|t| t.elapsed() < Duration::from_secs(15));
+                self.last_hey = Some(Instant::now());
+                if self.phase == Phase::OnCall && twice {
+                    self.phase = Phase::Idle;
+                }
+                if self.phase == Phase::Idle {
+                    self.last_hey = None;
+                    self.talk("heard Hey Jarvis");
+                } else {
+                    log("heard Hey Jarvis, already on a call");
+                }
+            }
+            Ev::Call(Ok(pid)) => {
+                if self.orb.is_none() {
+                    return claude::hang_up(pid); // goodbye landed in the same instant
+                }
+                log("call started");
+                self.pid = Some(pid);
+                self.phase = Phase::OnCall;
+                self.refresh(None);
+            }
+            Ev::Call(Err(e)) => {
+                log(&format!("call NOT started: {e}"));
+                if self.orb.is_some() {
+                    self.phase = Phase::Idle;
+                    self.refresh(Some(&format!("Jarvis - {e}")));
+                    std::thread::spawn(move || say(&format!("Sorry. {e}.")));
+                }
+            }
+        }
+    }
+}
 
-    event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Wait;
+/// Checks that need no microphone and no call; results go to standard output.
+fn check(args: &[String]) -> bool {
+    match args.first().map(String::as_str) {
+        Some("--spot") => {
+            let k = ears::spotter(&home().join("model")).expect("model");
+            for f in &args[1..] {
+                let w = sherpa_onnx::Wave::read(f).expect("wav");
+                let s = k.create_stream();
+                let mut hits = Vec::new();
+                let quiet = vec![0f32; w.sample_rate() as usize];
+                for c in w.samples().chunks(1600).chain(quiet.chunks(1600)) {
+                    hits.extend(ears::feed(&k, &s, w.sample_rate(), c));
+                }
+                println!("{f} {hits:?}");
+            }
+        }
+        // --type COMMAND [process ids to leave alone]
+        Some("--type") => {
+            let skip: Vec<u32> = args[2..].iter().filter_map(|a| a.parse().ok()).collect();
+            println!("{:?}", claude::start(&args[1], &skip, || false));
+        }
+        Some("--hangup") => claude::hang_up(args[1].parse().expect("pid")),
+        // --listen SECONDS: what the microphone and speakers pick up; starts nothing
+        Some("--listen") => {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ears = Ears::open(home().join("model"), move |s| drop(tx.send(s)));
+            let (end, mut mic, mut out) = (Instant::now() + Duration::from_secs(args[1].parse().expect("seconds")), 0f32, 0f32);
+            while Instant::now() < end {
+                match rx.recv_timeout(Duration::from_millis(200)) {
+                    Ok(Sound::Level(m, o)) => (mic, out) = (mic.max(m), out.max(o)),
+                    Ok(Sound::Heard(p)) => println!("heard {p:?}"),
+                    Ok(Sound::FromSpeakers(p)) => println!("ignored {p:?} from the speakers"),
+                    Ok(Sound::Mic(ok)) => println!("microphone working: {ok}"),
+                    Err(_) => {}
+                }
+            }
+            println!("loudest: microphone {mic:.2}, speakers {out:.2}");
+        }
+        Some("--keys") => claude::text(args[1].parse().expect("pid"), &args[2]),
+        Some("--screen") => claude::screen(args[1].parse().expect("pid")).iter().for_each(|l| println!("{l}")),
+        Some("--which") => println!("{:?}", claude::last_used(&[])),
+        _ => return false,
+    }
+    true
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if check(&args) {
+        return;
+    }
+    let _only_one = unsafe {
+        let m = CreateMutexW(None, true, w!("Local\\JarvisTray"));
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            return;
+        }
+        m
+    };
+    let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
+    let tell = event_loop.create_proxy();
+    TrayIconEvent::set_event_handler(Some(move |e| {
+        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+            let _ = tell.send_event(Ev::TrayClick);
+        }
+    }));
+    let tell = event_loop.create_proxy();
+    MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+        let _ = tell.send_event(Ev::Menu(e.id.0));
+    }));
+    let mut jarvis = Jarvis {
+        tell: event_loop.create_proxy(),
+        tray: None,
+        orb: None,
+        phase: Phase::Idle,
+        mic_ok: true,
+        pid: None,
+        spot: None,
+        last_click: None,
+        last_hey: None,
+    };
+    event_loop.run(move |event, target, flow| {
+        *flow = ControlFlow::Wait;
         match event {
-            Event::UserEvent(UserEvent::Drag) => {
-                let _ = window.drag_window();
+            Event::NewEvents(StartCause::Init) => {
+                let menu = Menu::new();
+                let _ = menu.append_items(&[
+                    &MenuItem::with_id("show", "Bring up the orb", true, None),
+                    &MenuItem::with_id("quit", "Quit Jarvis", true, None),
+                ]);
+                // at sign-in the taskbar may not be there yet, so keep trying a while
+                for _ in 0..30 {
+                    match TrayIconBuilder::new().with_menu(Box::new(menu.clone())).with_menu_on_left_click(false).with_icon(icon(Look::Off)).build() {
+                        Ok(t) => {
+                            jarvis.tray = Some(t);
+                            break;
+                        }
+                        Err(_) => std::thread::sleep(Duration::from_secs(1)),
+                    }
+                }
+                log(if jarvis.tray.is_some() { "started in the tray, microphone off" } else { "could not add the tray icon" });
+                jarvis.refresh(None);
             }
-            Event::UserEvent(UserEvent::Hangup) => {
-                // end the call only: inject.ps1 maps "/voice hangup" to the Ctrl+X H hotkey
-                let _ = std::process::Command::new("powershell")
-                    .args([
-                        "-NoProfile",
-                        "-ExecutionPolicy",
-                        "Bypass",
-                        "-File",
-                        INJECT_PS1,
-                        "/voice hangup",
-                        "-NoLaunch",
-                    ])
-                    .spawn();
-            }
-            Event::UserEvent(UserEvent::Close) => {
-                // mark this exit as a DELIBERATE close so the launcher tears down
-                // instead of treating it as a crash and restarting the orb
-                let _ = std::fs::write(ORB_CLOSE_FLAG, "1");
-                // closing the orb ALSO hangs up the call, so it never orphans one
-                let _ = std::process::Command::new("powershell")
-                    .args([
-                        "-NoProfile",
-                        "-ExecutionPolicy",
-                        "Bypass",
-                        "-File",
-                        INJECT_PS1,
-                        "/voice hangup",
-                        "-NoLaunch",
-                    ])
-                    .spawn();
-                *control_flow = ControlFlow::Exit;
-            }
-            Event::WindowEvent {
-                event: WindowEvent::CloseRequested,
-                ..
-            } => {
-                // a graceful OS close (e.g. Task Manager "end task") is deliberate:
-                // mark it so the launcher tears down instead of resurrecting the orb
-                let _ = std::fs::write(ORB_CLOSE_FLAG, "1");
-                *control_flow = ControlFlow::Exit;
-            }
+            Event::UserEvent(ev) => jarvis.on(ev, target, flow),
             _ => {}
         }
     });

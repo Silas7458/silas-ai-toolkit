@@ -1,79 +1,59 @@
-# jarvis-shell
+# Jarvis
 
-An ambient voice face for **Brother** (Claude Code's `/voice call`): say **"Hey
-Jarvis"** and you get a spoken "Hey Silas" greeting, a live neural orb, and a
-two-way voice call with Brother — all on the **Max subscription**, never API
-credits. It launches itself at login, so the moment your machine is up you can
-just talk.
+A tray icon that brings up an animated orb. The orb starts and ends Claude Code's
+own `/voice call`, by voice or by click. Claude Code does the real work; this is
+the hands-free switch and the face.
 
-This is the *skin*, not the brain. Brother's `/voice call` already does the hard
-part (two-way voice, reasoning, tools). jarvis-shell adds the ambient presence: a
-wake word so you don't start the call by hand, an orb that shows state, and the
-plumbing to make it reliable.
+## Using it
+| Do this | What happens |
+|---|---|
+| Sign in to Windows | One icon in the system tray. No orb, **microphone off**. |
+| Click the tray icon | The orb appears and listens for "Hey Jarvis". |
+| Say **"Hey Jarvis"** or click the orb | Runs `/voice call` in the Claude Code window you used last. If none is open, it opens the taskbar icon "Claude Code IDE (2)" first. |
+| Say **"Goodbye Jarvis"**, "Jarvis goodbye", "Jarvis shut down", or click the **x** | Hangs up the voice call, puts the orb back in the tray, turns the microphone off. |
+| Click the tray icon with no call on | Puts the orb away. |
+| Right-click the tray icon | Menu, including Quit. |
 
-## How it runs
-- **At login (automatic):** `shell:startup\Jarvis.lnk` runs `boot-jarvis.ps1`,
-  which makes sure a Brother terminal is open (a Windows Terminal window with the
-  fixed title **Brother-Jarvis**), pins its window, and arms the orb + wake
-  listener. Idempotent — it never creates a duplicate Brother. Remove that
-  shortcut to turn boot-launch off.
-- **By hand:** double-click `jarvis.cmd` to arm it against the current Brother
-  terminal.
-- **Health check:** double-click `jarvis-doctor.cmd` for an OK/FAIL report of
-  every piece, plus the last log lines.
-- **Stop it:** double-click `jarvis-stop.cmd` for a clean shutdown (doesn't need
-  the orb at all). Hang up a call with Ctrl+X H in the terminal.
-- **Test it:** double-click `test-jarvis.cmd` to run the full regression suite
-  (targeting, refuse-on-ambiguity, single-instance lock, boot launch + key-clear
-  + mutex, end-to-end keystroke delivery, and more).
+Goodbye ends the **call** only. Jarvis cannot close a Claude Code window or end its
+session.
 
-## Only wakes for your voice (speaker gate)
-So the TV, music, or someone else in the room can't open a call, the wake word is
-gated by a local/offline **speaker check** (sherpa-onnx + a CAM++ voxceleb
-embedding, no torch). Enroll once:
-1. `fetch-speaker-model.cmd` (one time - downloads the ~29 MB model; gitignored).
-2. `enroll.cmd` - talk naturally for ~15 seconds when it says SPEAK.
-After that, "Hey Jarvis" only opens a call when the voice that said it matches your
-voiceprint (measured: your voice ~0.8, other voices ~0.3; threshold 0.5, override
-with `JARVIS_SPEAKER_THRESHOLD`). **Fail-open:** if you haven't enrolled or the
-model is missing, it behaves as before and never blocks the wake word. Disable the
-gate with `--no-speaker`. Note: this gates *opening* a call; once a call is open,
-the continuous listening is Claude Code's `/voice`, not jarvis-shell.
+The orb is dim while waiting, lit on a call, and red if it cannot hear the
+microphone or could not start the call (hover the tray icon for the reason).
 
-## Controls (the orb)
-- **x on the orb** = hang up the call only (sends Ctrl+X H). The orb + mic stay
-  armed, so "Hey Jarvis" re-wakes it. A stray click can never tear Jarvis down.
-- **Right-click the orb** = full shutdown (orb + mic + server).
-- The orb is a no-activate window: always on top, but it never steals keyboard
-  focus (if it did, the call could never land in the terminal).
+## How it works
+One program, `bin\jarvis.exe` (Rust), and no helpers:
+- `overlay-app/src/main.rs` - tray icon, orb window, and what each action does.
+- `overlay-app/src/ears.rs` - microphone and phrase spotting (sherpa-onnx, a 5 MB
+  offline model). Open only while the orb is out. Nothing is recorded or sent. The
+  speaker output is checked too, so a phrase played by the computer is ignored.
+- `overlay-app/src/claude.rs` - attaches to Claude Code's console, reads the prompt
+  box, and types into it directly. No window is focused or moved, and it works
+  while minimized. It presses Enter only when the box shows exactly
+  `/voice call`; a half-written message is set aside (Ctrl+S) and put back.
+- `src/orb-host.ts`, `public/overlay.html` - the animation.
 
-## When something's off
-Everything logs to `wake/jarvis.log` with timestamps — every wake, inject,
-refuse, hangup and boot. Start there. `jarvis-doctor.cmd` summarizes live state.
+Events are logged to `bin\jarvis.log`. Build with `build.cmd`. Automatic start is
+the shortcut `shell:startup\Jarvis.lnk`; delete it to turn that off.
 
-## Reliability (what's built in)
-- Targeting is by the **pinned window handle** (`wake/target.json`) with a title
-  fallback; it **refuses** rather than type into the wrong window, and never
-  spawns a duplicate Brother.
-- The orb is **crash-supervised**: if it dies it restarts and the mic keeps
-  listening; only a deliberate right-click tears the shell down.
-- A **single-instance lock** (:4180) means a second listener can't double-fire.
-- The mic listener **retries** if the audio device isn't ready at boot.
-- The boot Brother launches with `ANTHROPIC_API_KEY` cleared for that process, so
-  it always authenticates on Max.
+## Checks (start nothing by themselves)
+Send the output to a file or pipe; the program has no console of its own.
+- `jarvis.exe --listen 10` - what the microphone and speakers pick up.
+- `jarvis.exe --spot a.wav ...` - phrases found in recordings.
+- `jarvis.exe --which` / `--screen PID` - the window it would use, and its text.
+- `jarvis.exe --type "/context" PID ...` - run a command, leaving those process ids
+  alone; opens a new window if no other is open.
 
-## Key findings (don't re-derive)
-- `/voice` is INTERACTIVE-terminal-only; a headless/SDK session refuses it. So the
-  trigger is terminal keystroke injection, not a headless host.
-- Windows Terminal runs several windows under ONE process, so target by a
-  top-level-window enumeration + handle, never `Get-Process` `MainWindowTitle`.
-- A background trigger can't `SetForegroundWindow` past the foreground lock; a
-  minimize/restore kick (preserving the maximized state) is what actually works.
-- Hang up with the **Ctrl+X H hotkey**, not by typing `/voice hangup` (the hotkey
-  works regardless of prompt state).
-- Build pair: Rust `tao 0.30` + `wry 0.46` (the gdk-sys-safe combination).
+## Findings
+- `/voice` works only in an interactive terminal, so the trigger has to be typed.
+- Hang up is Ctrl+X then H. With no call on, those keys do nothing.
+- `GetConsoleWindow` after `AttachConsole` gives a hidden window whose root owner is
+  the real Windows Terminal window. That ties a claude.exe to its window with no
+  titles or saved handles.
+- The voiceprint gate and the "hey_jarvis" wake model were dropped: the gate
+  rejected its owner (0.24-0.30 against 0.45), and that model also fires on
+  "Goodbye Jarvis".
 
 ## Attribution
-The orb renderer (`src/orb/neuralOrb.ts`, `src/orb/orbStates.ts`) is adapted under
-Apache-2.0 from Open Ultron (github.com/codeWithNitish01/OpenUltron), itself built
-on Stanford's OpenJarvis. See LICENSE and NOTICE.
+The orb renderer (`src/orb/`) is adapted under Apache-2.0 from Open Ultron
+(github.com/codeWithNitish01/OpenUltron), itself built on Stanford's OpenJarvis.
+See LICENSE and NOTICE.

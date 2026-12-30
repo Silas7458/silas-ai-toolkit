@@ -1,12 +1,8 @@
 node_modules/
 public/bundle.js
-wake/.venv/
 overlay-app/target/
+bin/
+wake/
 *.wav
 *.log
 .DS_Store
-wake/target.json
-wake/.call-active
-wake/.orb-close
-wake/voiceprint.npy
-wake/models/*.onnx

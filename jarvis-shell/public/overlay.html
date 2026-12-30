@@ -2,14 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Brother</title>
+<title>Jarvis</title>
 <style>
   html, body { height: 100%; margin: 0; background: #050507; overflow: hidden; }
-  #orb { width: 100vw; height: 100vh; display: block; cursor: grab; }
-  #orb:active { cursor: grabbing; }
-  #state { display: none; }
-  /* close button: subtle, shows on hover */
+  #orb { width: 100vw; height: 100vh; display: block; cursor: pointer; }
   #x {
     position: fixed; top: 3px; right: 5px; width: 22px; height: 22px;
     line-height: 21px; text-align: center; border-radius: 50%;
@@ -21,28 +17,9 @@
   #x:hover { background: rgba(210,60,50,0.9); color: #fff; }
 </style>
 </head>
-<body data-overlay="1">
-  <canvas id="orb"></canvas>
-  <div id="state"></div>
-  <div id="x" title="hang up call (right-click orb = close Jarvis)">x</div>
-  <script src="bundle.js"></script>
-  <script>
-    // Native-window controls, only active inside the wry overlay (window.ipc).
-    // In a plain browser these are no-ops.
-    if (window.ipc && window.ipc.postMessage) {
-      var xbtn = document.getElementById("x");
-      xbtn.addEventListener("mousedown", function (e) { e.stopPropagation(); });
-      // LEFT-click the x = hang up the CALL ONLY. Orb + mic stay armed, so
-      // "Hey Jarvis" re-wakes. A stray click can never tear down Jarvis.
-      xbtn.addEventListener("click", function (e) { e.stopPropagation(); window.ipc.postMessage("hangup"); });
-      // right-click anywhere = deliberate FULL shutdown (orb + mic + server).
-      document.addEventListener("contextmenu", function (e) { e.preventDefault(); window.ipc.postMessage("close"); });
-      // drag the whole window by pressing anywhere on the orb
-      document.addEventListener("mousedown", function (e) {
-        if (e.target && e.target.id === "x") return;
-        window.ipc.postMessage("drag");
-      });
-    }
-  </script>
+<body>
+  <canvas id="orb" title="Click to talk. Drag to move."></canvas>
+  <div id="x" title="Goodbye: hang up and go back to the tray">x</div>
+  <script>/*BUNDLE*/</script>
 </body>
 </html>
