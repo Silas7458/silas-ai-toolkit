@@ -31,6 +31,7 @@ public class TJ {
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
   public static void Minimize(IntPtr h){ ShowWindow(h, 6); }
+  public static void Maximize(IntPtr h){ ShowWindow(h, 3); }
   public delegate bool EnumProc(IntPtr h, IntPtr p);
   public static List<IntPtr> H = new List<IntPtr>(); public static List<string> T = new List<string>();
   public static void Scan() { H.Clear(); T.Clear();
@@ -170,11 +171,31 @@ print('OK' if (a==False and b==True and c==False) else 'BAD')
     Ok "minimized-delivery" ($mg -match 'JMIN-SENTINEL') "delivered to a minimized target"
   } else { Ok "minimized-delivery" $false "could not launch capture window" }
   Kill-DummyCmd "test-capture"; Start-Sleep -Milliseconds 400; [TJ]::CloseExact("JTEST-MIN"); Remove-Item $mmarker -EA SilentlyContinue
+
+  # T12: delivery to a MAXIMIZED target that is NOT foreground (a 2nd window steals
+  # the foreground). Must deliver AND stay maximized (the restore-remaximize kick).
+  $xmarker="$scratch\jtest-max.txt"; Remove-Item $xmarker -EA SilentlyContinue
+  Launch-Dummy "JTEST-MAX" "powershell -NoProfile -ExecutionPolicy Bypass -File $cap -Marker $xmarker"
+  Start-Sleep -Seconds 4
+  [TJ]::Scan(); $xh=$null
+  for($i=0;$i -lt [TJ]::H.Count;$i++){ if([TJ]::T[$i] -eq 'JTEST-MAX'){ $xh=[TJ]::H[$i]; break } }
+  if ($xh) {
+    ([ordered]@{hwnd=$xh.ToInt64();titleKey='JTEST-MAX';capturedTitle='JTEST-MAX';capturedAt=(Get-Date).ToString('o')}|ConvertTo-Json)|Set-Content $pin -Encoding ASCII
+    [TJ]::Maximize($xh); Start-Sleep -Milliseconds 400
+    Launch-Dummy "JTEST-FG" "echo jtest-fg-stealer & pause"   # steals the foreground
+    Start-Sleep -Seconds 3
+    powershell -NoProfile -ExecutionPolicy Bypass -File $inject -Command "JXMAX-SENTINEL" | Out-Null
+    Start-Sleep -Seconds 2
+    $xg = (Get-Content $xmarker -EA SilentlyContinue) -join "`n"
+    Ok "maximized-delivery" ($xg -match 'JXMAX-SENTINEL') "delivered to a maximized target from behind another window"
+  } else { Ok "maximized-delivery" $false "could not launch capture window" }
+  Kill-DummyCmd "test-capture"; Kill-DummyCmd "jtest-fg-stealer"; Start-Sleep -Milliseconds 400
+  [TJ]::CloseExact("JTEST-MAX"); [TJ]::CloseExact("JTEST-FG"); Remove-Item $xmarker -EA SilentlyContinue
 } finally {
   # restore the real pin + clean every test window
   Copy-Item $pinBak $pin -Force; Remove-Item $pinBak -EA SilentlyContinue
-  Kill-DummyCmd "jtest-ambig"; Kill-DummyCmd "FAKE BROTHER"; Kill-DummyCmd "test-capture"
-  [TJ]::CloseExact("JTEST-AMBIG"); [TJ]::CloseExact("Brother-Jarvis"); [TJ]::CloseExact("JTEST-CAP"); [TJ]::CloseExact("JTEST-MIN")
+  Kill-DummyCmd "jtest-ambig"; Kill-DummyCmd "FAKE BROTHER"; Kill-DummyCmd "test-capture"; Kill-DummyCmd "jtest-fg-stealer"
+  foreach ($t in 'JTEST-AMBIG','Brother-Jarvis','JTEST-CAP','JTEST-MIN','JTEST-MAX','JTEST-FG') { [TJ]::CloseExact($t) }
   Start-Sleep -Milliseconds 400
 }
 
