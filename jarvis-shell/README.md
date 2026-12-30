@@ -27,6 +27,19 @@ plumbing to make it reliable.
   (targeting, refuse-on-ambiguity, single-instance lock, boot launch + key-clear
   + mutex, end-to-end keystroke delivery, and more).
 
+## Only wakes for your voice (speaker gate)
+So the TV, music, or someone else in the room can't open a call, the wake word is
+gated by a local/offline **speaker check** (sherpa-onnx + a CAM++ voxceleb
+embedding, no torch). Enroll once:
+1. `fetch-speaker-model.cmd` (one time - downloads the ~29 MB model; gitignored).
+2. `enroll.cmd` - talk naturally for ~15 seconds when it says SPEAK.
+After that, "Hey Jarvis" only opens a call when the voice that said it matches your
+voiceprint (measured: your voice ~0.8, other voices ~0.3; threshold 0.5, override
+with `JARVIS_SPEAKER_THRESHOLD`). **Fail-open:** if you haven't enrolled or the
+model is missing, it behaves as before and never blocks the wake word. Disable the
+gate with `--no-speaker`. Note: this gates *opening* a call; once a call is open,
+the continuous listening is Claude Code's `/voice`, not jarvis-shell.
+
 ## Controls (the orb)
 - **x on the orb** = hang up the call only (sends Ctrl+X H). The orb + mic stay
   armed, so "Hey Jarvis" re-wakes it. A stray click can never tear Jarvis down.
