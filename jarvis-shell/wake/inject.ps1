@@ -45,6 +45,7 @@ public class Inj {
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")] public static extern bool SpiGet(uint a, uint p, ref uint v, uint w);
   [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")] public static extern bool SpiSet(uint a, uint p, IntPtr v, uint w);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr p);
@@ -182,6 +183,15 @@ function Set-FocusKick($hwnd) {
   else { [void][Inj]::ShowWindow($hwnd, 9) }             # SW_RESTORE
 }
 
+# If the target is MINIMIZED, restore it up front and let it settle. A window
+# brought back from minimized is not input-ready for several hundred ms, and the
+# focus kick alone does not wait long enough (proven S#458: keystrokes were
+# silently dropped into a just-restored window).
+if ([Inj]::IsIconic($targetHwnd)) {
+  [void][Inj]::ShowWindow($targetHwnd, 9)   # SW_RESTORE
+  Start-Sleep -Milliseconds 650
+}
+
 $focused = $false
 # 1) gentle attempts first - no visible flash, wins when the terminal is already
 #    foreground (the common case) or easy to activate
@@ -203,6 +213,11 @@ if (-not $focused -and -not $Unsafe) {
   Say "ABORT: could not bring the target to the foreground ('$targetTitle') - not typing."
   exit 2
 }
+
+# Let a just-focused window settle before typing. A window restored from
+# minimized (or freshly brought forward by the focus kick) is not ready to
+# receive input the instant it is focused, and drops the first keystrokes.
+Start-Sleep -Milliseconds 450
 
 # Hangup is the Ctrl+X H HOTKEY, not a typed command (ruling S#455 FIX #1):
 # Claude Code intercepts it regardless of whether the prompt is ready, so it is

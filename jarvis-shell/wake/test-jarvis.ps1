@@ -29,6 +29,8 @@ public class TJ {
   [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+  public static void Minimize(IntPtr h){ ShowWindow(h, 6); }
   public delegate bool EnumProc(IntPtr h, IntPtr p);
   public static List<IntPtr> H = new List<IntPtr>(); public static List<string> T = new List<string>();
   public static void Scan() { H.Clear(); T.Clear();
@@ -151,11 +153,28 @@ print('OK' if (a==False and b==True and c==False) else 'BAD')
   } else {
     "SKIP  watchdog-listener-restart  (jarvis not armed in this run)"
   }
+
+  # T11: delivery to a MINIMIZED target (a real silent-failure before S#458 - the
+  # focus kick restored the window but typed before it was input-ready)
+  $mmarker="$scratch\jtest-min.txt"; Remove-Item $mmarker -EA SilentlyContinue
+  Launch-Dummy "JTEST-MIN" "powershell -NoProfile -ExecutionPolicy Bypass -File $cap -Marker $mmarker"
+  Start-Sleep -Seconds 4
+  [TJ]::Scan(); $mh=$null
+  for($i=0;$i -lt [TJ]::H.Count;$i++){ if([TJ]::T[$i] -eq 'JTEST-MIN'){ $mh=[TJ]::H[$i]; break } }
+  if ($mh) {
+    ([ordered]@{hwnd=$mh.ToInt64();titleKey='JTEST-MIN';capturedTitle='JTEST-MIN';capturedAt=(Get-Date).ToString('o')}|ConvertTo-Json)|Set-Content $pin -Encoding ASCII
+    [TJ]::Minimize($mh); Start-Sleep -Milliseconds 500
+    powershell -NoProfile -ExecutionPolicy Bypass -File $inject -Command "JMIN-SENTINEL" | Out-Null
+    Start-Sleep -Seconds 2
+    $mg = (Get-Content $mmarker -EA SilentlyContinue) -join "`n"
+    Ok "minimized-delivery" ($mg -match 'JMIN-SENTINEL') "delivered to a minimized target"
+  } else { Ok "minimized-delivery" $false "could not launch capture window" }
+  Kill-DummyCmd "test-capture"; Start-Sleep -Milliseconds 400; [TJ]::CloseExact("JTEST-MIN"); Remove-Item $mmarker -EA SilentlyContinue
 } finally {
   # restore the real pin + clean every test window
   Copy-Item $pinBak $pin -Force; Remove-Item $pinBak -EA SilentlyContinue
   Kill-DummyCmd "jtest-ambig"; Kill-DummyCmd "FAKE BROTHER"; Kill-DummyCmd "test-capture"
-  [TJ]::CloseExact("JTEST-AMBIG"); [TJ]::CloseExact("Brother-Jarvis"); [TJ]::CloseExact("JTEST-CAP")
+  [TJ]::CloseExact("JTEST-AMBIG"); [TJ]::CloseExact("Brother-Jarvis"); [TJ]::CloseExact("JTEST-CAP"); [TJ]::CloseExact("JTEST-MIN")
   Start-Sleep -Milliseconds 400
 }
 
