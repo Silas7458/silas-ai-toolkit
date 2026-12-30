@@ -21,6 +21,11 @@ plumbing to make it reliable.
   terminal.
 - **Health check:** double-click `jarvis-doctor.cmd` for an OK/FAIL report of
   every piece, plus the last log lines.
+- **Stop it:** double-click `jarvis-stop.cmd` for a clean shutdown (doesn't need
+  the orb at all). Hang up a call with Ctrl+X H in the terminal.
+- **Test it:** double-click `test-jarvis.cmd` to run the full regression suite
+  (targeting, refuse-on-ambiguity, single-instance lock, boot launch + key-clear
+  + mutex, end-to-end keystroke delivery, and more).
 
 ## Controls (the orb)
 - **x on the orb** = hang up the call only (sends Ctrl+X H). The orb + mic stay
