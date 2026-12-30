@@ -9,7 +9,10 @@ function Line($name, $good, $detail) {
   $tag = if ($good) { "OK  "; $script:ok++ } else { "FAIL"; $script:fail++ }
   "{0}  {1,-26} {2}" -f $tag, $name, $detail
 }
-function Port($p) { try { $t=[Net.Sockets.TcpClient]::new(); $t.Connect('127.0.0.1',$p); $t.Close(); $true } catch { $false } }
+# Check for a LISTENING socket rather than opening a connection: the lock port
+# (:4180) never accept()s, so repeated TcpClient connects saturate its backlog and
+# give a false negative. Listen-state check is reliable for all our ports.
+function Port($p) { [bool](Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue) }
 
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
