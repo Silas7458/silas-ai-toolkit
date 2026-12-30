@@ -69,6 +69,17 @@ def acquire_single_instance():
         return False
 
 
+LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jarvis.log")
+
+
+def log_line(msg):
+    try:
+        with open(LOG_PATH, "a", encoding="ascii", errors="replace") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + " [listen] " + msg + "\n")
+    except Exception:
+        pass
+
+
 def fire_injector():
     try:
         subprocess.Popen(
@@ -189,9 +200,11 @@ def main():
         now = time.time()
         if s >= THRESHOLD and (now - last_fire) > REFRACTORY_S:
             if call_active():
+                log_line("wake ignored - call already active")
                 return  # a call is already up - ignore the wake word until it ends
             last_fire = now
             print(f"WAKE  (hey jarvis {s:.2f})", flush=True)
+            log_line(f"WAKE score={s:.3f} -> greet + /voice call")
             broadcast({"type": "wake", "score": round(s, 3)})
             # greet + inject run on a worker so the audio callback stays live
             threading.Thread(target=handle_wake, daemon=True).start()
@@ -227,6 +240,7 @@ def main():
     threading.Thread(target=audio_broadcaster, daemon=True).start()
 
     print("LISTENING - say 'Hey Jarvis'  (Ctrl+C to stop). Mic is local/offline; no audio is saved.", flush=True)
+    log_line("listening - armed (mic open, wake model loaded)")
     # Mic-open retry: at boot the audio device may not be ready yet. Keep trying
     # instead of dying, and recover if the device drops out later.
     attempts = 0

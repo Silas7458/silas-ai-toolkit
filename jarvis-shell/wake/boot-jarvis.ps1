@@ -19,6 +19,9 @@ $pin  = Join-Path $here "target.json"
 $jarvisCmd = Join-Path $root "jarvis.cmd"
 $BROTHER_TITLE = "Brother-Jarvis"   # no spaces: survives arg quoting cleanly
 $HOME_DIR = "C:\Users\silas"
+$logPath = Join-Path $here "jarvis.log"
+function Log($m) { try { "$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) [boot] $m" | Add-Content -LiteralPath $logPath -Encoding ASCII } catch {} }
+Log "boot-jarvis start (dummy=$DummyBrother force=$ForceLaunch)"
 
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text; using System.Collections.Generic;
@@ -72,7 +75,15 @@ function Test-JarvisArmed {
 }
 
 function Start-BootBrother {
-  $cmdline = if ($DummyBrother) { 'echo FAKE BROTHER test window & pause' } else { 'claude --dangerously-skip-permissions' }
+  # Clear ANTHROPIC_API_KEY for THIS child cmd only (user-scope key untouched) so
+  # the boot Brother always authenticates on the Max subscription, never empty API
+  # credits (the build's hard rule). Verified it only affects this process.
+  $keyClear = 'set ANTHROPIC_API_KEY='
+  $cmdline = if ($DummyBrother) {
+    "$keyClear& cmd /c set ANTHROPIC_API_KEY> `"%TEMP%\jarvis-keytest.txt`" 2>&1& echo FAKE BROTHER test window& pause"
+  } else {
+    "$keyClear& claude --dangerously-skip-permissions"
+  }
   [BJ]::Scan(); $before=@{}; for($i=0;$i -lt [BJ]::H.Count;$i++){ $before[[BJ]::H[$i].ToInt64()]=$true }
   # one explicitly-quoted argument string: Start-Process array quoting is
   # unreliable and silently split the title before (S#458). This is robust.
@@ -115,3 +126,4 @@ if (Test-JarvisArmed) {
 }
 
 Write-Output "BOOT-JARVIS: $status | $armed"
+Log "$status | $armed"

@@ -42,6 +42,9 @@ enum UserEvent {
 }
 
 const INJECT_PS1: &str = "C:\\Users\\silas\\silas-ai-toolkit\\jarvis-shell\\wake\\inject.ps1";
+// Written right before a DELIBERATE close (right-click) so the launcher can tell
+// a real shutdown from a crash: no sentinel => crash => restart the orb, keep the mic.
+const ORB_CLOSE_FLAG: &str = "C:\\Users\\silas\\silas-ai-toolkit\\jarvis-shell\\wake\\.orb-close";
 
 fn main() -> wry::Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -114,6 +117,9 @@ fn main() -> wry::Result<()> {
                     .spawn();
             }
             Event::UserEvent(UserEvent::Close) => {
+                // mark this exit as a DELIBERATE close so the launcher tears down
+                // instead of treating it as a crash and restarting the orb
+                let _ = std::fs::write(ORB_CLOSE_FLAG, "1");
                 // closing the orb ALSO hangs up the call, so it never orphans one
                 let _ = std::process::Command::new("powershell")
                     .args([

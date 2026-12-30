@@ -7,3 +7,4 @@ overlay-app/target/
 .DS_Store
 wake/target.json
 wake/.call-active
+wake/.orb-close

@@ -45,6 +45,16 @@ function Stop-Listener {
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 
+function Stop-OldSupervisor {
+  # Kill any PREVIOUS jarvis.ps1 supervisor so a relaunch cleanly supersedes it;
+  # otherwise the old supervisor would treat this launch's orb-kill as a crash and
+  # restart it (two supervisors fighting). The "*\jarvis.ps1*" pattern matches
+  # jarvis.ps1 but NOT boot-jarvis.ps1.
+  Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object { $_.CommandLine -like "*\jarvis.ps1*" -and [int]$_.ProcessId -ne $PID } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
+
 # Re-pin the Brother window ONLY if the stored handle has gone stale. Never
 # clobber a pin that still points at a live window.
 function Repin {
@@ -68,7 +78,9 @@ function Repin {
   # no match: leave the old pin alone (inject.ps1 will refuse rather than misfire)
 }
 
-# fresh start: clear any existing shell pieces (never Brother or the call)
+# fresh start: supersede any old supervisor, then clear existing shell pieces
+# (never Brother or the call)
+Stop-OldSupervisor
 Stop-Listener
 Get-Process orb-overlay -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
@@ -88,19 +100,31 @@ for ($i = 0; $i -lt 30; $i++) { if (Test-Port 4178) { break }; Start-Sleep -Mill
 Start-Process $py -ArgumentList "wake\listen.py", "--inject", "--greet" -WorkingDirectory $root -WindowStyle Hidden
 Start-Sleep -Seconds 3
 
-# 3) the floating orb. Startup-crash guard: if it dies within 3s it never really
-#    came up (e.g. a server race) - retry up to twice. Once it has been up, an
-#    exit is a deliberate right-click close.
-$tries = 0
+# 3) the floating orb, SUPERVISED. A deliberate right-click writes wake\.orb-close
+#    then exits -> tear the shell down. ANY other exit is treated as a CRASH ->
+#    restart the orb and KEEP the mic listening (the orb is the face; the mic is
+#    the job). A fast crash loop gives up so it can't spin forever.
+$closeFlag = Join-Path $PSScriptRoot ".orb-close"
+Remove-Item $closeFlag -Force -ErrorAction SilentlyContinue
+$crashes = 0
 while ($true) {
+  if (-not (Test-Port 4178)) {
+    # the orb loads its page from :4178 - make sure the server is up before we
+    # (re)start the orb, so a restarted orb never loads a dead page
+    if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+    $server = Start-Process "node" -ArgumentList "serve.mjs" -WorkingDirectory $root -WindowStyle Hidden -PassThru
+    for ($j = 0; $j -lt 20; $j++) { if (Test-Port 4178) { break }; Start-Sleep -Milliseconds 150 }
+  }
   $t0 = Get-Date
   $overlay = Start-Process $exe -PassThru
   $overlay.WaitForExit()
+  if (Test-Path $closeFlag) { Remove-Item $closeFlag -Force -ErrorAction SilentlyContinue; break }  # deliberate close
   $up = ((Get-Date) - $t0).TotalSeconds
-  if ($up -lt 3 -and $tries -lt 2) { $tries++; Start-Sleep -Milliseconds 600; continue }
-  break
+  $crashes++
+  if ($crashes -ge 5 -and $up -lt 5) { break }   # fast crash loop - stop, tear down
+  Start-Sleep -Milliseconds 800                   # crashed - restart the orb; mic stays up
 }
 
-# 4) off switch (reached only on a deliberate close): mic off, server down
+# 4) off switch (deliberate close, or a crash loop): mic off, server down
 Stop-Listener
 if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }

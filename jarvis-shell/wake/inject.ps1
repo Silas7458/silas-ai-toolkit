@@ -61,6 +61,13 @@ public class Inj {
 
 $root    = Split-Path -Parent $PSScriptRoot
 $pinPath = Join-Path $PSScriptRoot "target.json"
+$logPath = Join-Path $PSScriptRoot "jarvis.log"
+
+# Every outcome is logged with a timestamp so a misfire is diagnosable instead of
+# a mystery. Say = write to the caller AND to the log.
+function Log($m) { try { "$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) [inject] $m" | Add-Content -LiteralPath $logPath -Encoding ASCII } catch {} }
+function Say($m) { Write-Output $m; Log $m }
+Log "invoked: command='$Command' titleMatch='$TitleMatch' dryrun=$DryRun"
 
 # ---- count top-level Claude instances (a child claude.exe has a claude parent) ----
 $claude = @(Get-CimInstance Win32_Process -Filter "Name='claude.exe'")
@@ -104,8 +111,8 @@ if ($targetHwnd -eq [IntPtr]::Zero) {
   if ($matches.Count -eq 1) {
     $targetHwnd = $matches[0][0]; $targetTitle = $matches[0][1]; $path = "title match '$key'"
   } elseif ($matches.Count -gt 1) {
-    Write-Output "REFUSE: $($matches.Count) windows match '$key' - ambiguous, not typing. Close all but the Brother terminal, then re-arm jarvis."
-    foreach ($m in $matches) { Write-Output ("  - " + $m[1]) }
+    Say "REFUSE: $($matches.Count) windows match '$key' - ambiguous, not typing. Close all but the Brother terminal, then re-arm jarvis."
+    foreach ($m in $matches) { Say ("  - " + $m[1]) }
     exit 3
   }
 }
@@ -119,17 +126,17 @@ if ($targetHwnd -eq [IntPtr]::Zero) {
     $boot = Join-Path $PSScriptRoot "boot-jarvis.ps1"
     if (Test-Path $boot) {
       Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',$boot
-      Write-Output "no Brother running - launched one; say 'Hey Jarvis' again once it is up."
+      Say "no Brother running - launched one; say 'Hey Jarvis' again once it is up."
       exit 6
     }
   }
-  Write-Output "REFUSE: could not identify the Brother terminal (no valid pin, no title match for '$key'). Re-arm jarvis from the Brother window. NOT typing."
+  Say "REFUSE: could not identify the Brother terminal (no valid pin, no title match for '$key'). Re-arm jarvis from the Brother window. NOT typing."
   exit 4
 }
 
 # safety: on the fallback path, refuse if the machine has >1 Brother open
 if ($path -ne "pinned handle" -and $brotherCount -gt 1) {
-  Write-Output "REFUSE: $brotherCount Claude instances open and no pinned window - ambiguous. Close the extra(s) and re-arm. NOT typing."
+  Say "REFUSE: $brotherCount Claude instances open and no pinned window - ambiguous. Close the extra(s) and re-arm. NOT typing."
   exit 5
 }
 
@@ -183,7 +190,7 @@ if (-not $focused) {
   }
 }
 if (-not $focused -and -not $Unsafe) {
-  Write-Output "ABORT: could not bring the target to the foreground ('$targetTitle') - not typing."
+  Say "ABORT: could not bring the target to the foreground ('$targetTitle') - not typing."
   exit 2
 }
 
@@ -202,10 +209,10 @@ if ($isHangup) {
   [System.Windows.Forms.SendKeys]::SendWait("^x")   # Ctrl+X (hangup prefix)
   Start-Sleep -Milliseconds 90
   [System.Windows.Forms.SendKeys]::SendWait("h")    # then H
-  Write-Output "hung up (Ctrl+X H) via $path -> '$targetTitle'"
+  Say "hung up (Ctrl+X H) via $path -> '$targetTitle'"
 } else {
   [System.Windows.Forms.SendKeys]::SendWait("$Command{ENTER}")
-  Write-Output "injected '$Command' via $path -> '$targetTitle'"
+  Say "injected '$Command' via $path -> '$targetTitle'"
 }
 
 # call-active marker: set when a call actually starts (so the wake listener
