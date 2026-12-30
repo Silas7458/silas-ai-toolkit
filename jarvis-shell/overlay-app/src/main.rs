@@ -7,9 +7,28 @@
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
-use tao::platform::windows::WindowBuilderExtWindows;
+use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::WindowBuilder;
 use wry::WebViewBuilder;
+
+// Make the orb a no-activate overlay: it stays visible and clickable, but it
+// NEVER takes keyboard focus. Without this the always-on-top orb holds the
+// foreground and the wake listener cannot focus the Brother terminal to type
+// /voice call (proven S#458: SetForegroundWindow/SwitchToThisWindow both fail
+// against it).
+const GWL_EXSTYLE: i32 = -20;
+const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+#[link(name = "user32")]
+extern "system" {
+    fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+    fn SetWindowLongPtrW(hwnd: isize, index: i32, new: isize) -> isize;
+}
+fn make_no_activate(hwnd: isize) {
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE);
+    }
+}
 
 const URL: &str = "http://localhost:4178/overlay.html";
 const W: f64 = 110.0; // pet-sized
@@ -35,8 +54,12 @@ fn main() -> wry::Result<()> {
         .with_resizable(false)
         .with_always_on_top(true)
         .with_skip_taskbar(true)
+        .with_focused(false) // do not steal focus when the orb appears
         .build(&event_loop)
         .expect("failed to build window");
+
+    // never take keyboard focus (see make_no_activate above)
+    make_no_activate(window.hwnd());
 
     // Position bottom-right using the monitor the window actually landed on
     // (primary_monitor() can be None before a window exists -> was centering it).

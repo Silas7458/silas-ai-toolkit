@@ -24,7 +24,7 @@
 <body data-overlay="1">
   <canvas id="orb"></canvas>
   <div id="state"></div>
-  <div id="x" title="close">x</div>
+  <div id="x" title="hang up call (right-click orb = close Jarvis)">x</div>
   <script src="bundle.js"></script>
   <script>
     // Native-window controls, only active inside the wry overlay (window.ipc).
@@ -32,9 +32,10 @@
     if (window.ipc && window.ipc.postMessage) {
       var xbtn = document.getElementById("x");
       xbtn.addEventListener("mousedown", function (e) { e.stopPropagation(); });
-      // LEFT-click the x = the action: hang up the call AND close the orb
-      xbtn.addEventListener("click", function (e) { e.stopPropagation(); window.ipc.postMessage("close"); });
-      // right-click = same (options/secondary); kept as a fallback
+      // LEFT-click the x = hang up the CALL ONLY. Orb + mic stay armed, so
+      // "Hey Jarvis" re-wakes. A stray click can never tear down Jarvis.
+      xbtn.addEventListener("click", function (e) { e.stopPropagation(); window.ipc.postMessage("hangup"); });
+      // right-click anywhere = deliberate FULL shutdown (orb + mic + server).
       document.addEventListener("contextmenu", function (e) { e.preventDefault(); window.ipc.postMessage("close"); });
       // drag the whole window by pressing anywhere on the orb
       document.addEventListener("mousedown", function (e) {

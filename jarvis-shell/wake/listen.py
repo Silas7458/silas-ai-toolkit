@@ -11,6 +11,7 @@
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -26,6 +27,46 @@ from websockets.sync.server import serve
 INJECT = "--inject" in sys.argv
 INJECT_PS1 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "inject.ps1")
 CREATE_NO_WINDOW = 0x08000000
+
+# inject.ps1 sets this marker when a call starts and clears it on hangup. While
+# it is fresh, the wake word is suppressed so a call cannot be double-triggered.
+CALL_FLAG = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".call-active")
+CALL_STALE_S = 1800  # ignore a marker older than this (missed-hangup safety net)
+
+
+def call_active():
+    try:
+        if not os.path.exists(CALL_FLAG):
+            return False
+        if (time.time() - os.path.getmtime(CALL_FLAG)) > CALL_STALE_S:
+            os.remove(CALL_FLAG)  # stale -> auto-recover so wake never gets stuck off
+            return False
+        return True
+    except Exception:
+        return False
+
+
+# Single-instance lock: bind a dedicated port. If it is already taken, another
+# wake listener is running, so this one exits instead of double-reading the mic
+# and double-firing the wake (the S455 double-listener failure mode).
+LOCK_PORT = 4180
+_lock_sock = None
+
+
+def acquire_single_instance():
+    global _lock_sock
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", LOCK_PORT))
+        s.listen(1)
+        _lock_sock = s  # keep a reference for the whole process lifetime
+        return True
+    except OSError:
+        try:
+            s.close()
+        except Exception:
+            pass
+        return False
 
 
 def fire_injector():
@@ -44,15 +85,28 @@ GREET = "--greet" in sys.argv
 GREETING = "Hey Silas."
 
 
-def greet():
+def speak_blocking(text):
+    # Speak and WAIT until the TTS finishes (subprocess.run blocks). Run only on
+    # a worker thread so the audio callback is never blocked.
     try:
-        subprocess.Popen(
+        subprocess.run(
             ["powershell", "-NoProfile", "-Command",
-             f"Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{GREETING}')"],
-            creationflags=CREATE_NO_WINDOW,
+             f"Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{text}')"],
+            creationflags=CREATE_NO_WINDOW, timeout=8,
         )
     except Exception as e:
         print(f"greet failed: {e}", flush=True)
+
+
+def handle_wake():
+    # Greeting first, and it FINISHES before the call starts, so the spoken
+    # "Hey Silas" never bleeds into the voice call's speech recognizer. Then the
+    # call is typed into the Brother terminal.
+    if GREET:
+        speak_blocking(GREETING)
+        time.sleep(0.25)
+    if INJECT:
+        fire_injector()
 
 WS_HOST = "127.0.0.1"
 WS_PORT = 4179
@@ -110,6 +164,9 @@ def run_ws_server():
 
 
 def main():
+    if not acquire_single_instance():
+        print("another wake listener is already running - exiting", flush=True)
+        return
     print("loading hey_jarvis model ...", flush=True)
     model = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
 
@@ -131,13 +188,13 @@ def main():
         s = float(scores.get("hey_jarvis", 0.0))
         now = time.time()
         if s >= THRESHOLD and (now - last_fire) > REFRACTORY_S:
+            if call_active():
+                return  # a call is already up - ignore the wake word until it ends
             last_fire = now
             print(f"WAKE  (hey jarvis {s:.2f})", flush=True)
             broadcast({"type": "wake", "score": round(s, 3)})
-            if GREET:
-                greet()
-            if INJECT:
-                fire_injector()
+            # greet + inject run on a worker so the audio callback stays live
+            threading.Thread(target=handle_wake, daemon=True).start()
 
     print(f"inject mode: {'ON - wake types /voice call into the Brother terminal' if INJECT else 'off (orb only)'}", flush=True)
     # loopback capture of system output (Brother's voice) via soundcard (WASAPI),
@@ -170,9 +227,22 @@ def main():
     threading.Thread(target=audio_broadcaster, daemon=True).start()
 
     print("LISTENING - say 'Hey Jarvis'  (Ctrl+C to stop). Mic is local/offline; no audio is saved.", flush=True)
-    with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16", blocksize=BLOCK, callback=callback):
-        while True:
-            time.sleep(0.5)
+    # Mic-open retry: at boot the audio device may not be ready yet. Keep trying
+    # instead of dying, and recover if the device drops out later.
+    attempts = 0
+    while True:
+        try:
+            with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16", blocksize=BLOCK, callback=callback):
+                attempts = 0
+                while True:
+                    time.sleep(0.5)
+        except Exception as e:
+            attempts += 1
+            print(f"mic open failed ({e}); retry {attempts} in 3s", flush=True)
+            if attempts > 40:
+                print("mic unavailable after many retries - giving up", flush=True)
+                raise
+            time.sleep(3)
 
 
 if __name__ == "__main__":

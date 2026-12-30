@@ -5,3 +5,5 @@ overlay-app/target/
 *.wav
 *.log
 .DS_Store
+wake/target.json
+wake/.call-active
