@@ -108,7 +108,7 @@ GREETING = "Hey Silas."
 # music, or another person can't open a call. On by default; disable with
 # --no-speaker. Loaded once; FAIL-OPEN if not enrolled or the model is missing.
 SPEAKER_GATE = "--no-speaker" not in sys.argv
-SPEAKER_THRESHOLD = float(os.environ.get("JARVIS_SPEAKER_THRESHOLD", "0.5"))
+SPEAKER_THRESHOLD = float(os.environ.get("JARVIS_SPEAKER_THRESHOLD", "0.45"))
 _voiceprint = speaker.load_voiceprint() if SPEAKER_GATE else None
 AUDIO_RING = deque(maxlen=25)   # ~2s of recent 80ms blocks, snapshotted on wake
 
