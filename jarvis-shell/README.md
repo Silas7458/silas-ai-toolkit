@@ -49,6 +49,10 @@ Send the output to a file or pipe; the program has no console of its own.
 - `GetConsoleWindow` after `AttachConsole` gives a hidden window whose root owner is
   the real Windows Terminal window. That ties a claude.exe to its window with no
   titles or saved handles.
+- Claude's voice can end a call by itself when it hears a goodbye, so Jarvis follows
+  the "Call" line Claude Code shows under the prompt box; when it goes, the orb goes.
+- Phrase spotting on one long stream missed 7 of 24 phrases after other talking.
+  Overlapping 2.5-second streams caught all 24. Test on continuous speech, not clips.
 - The voiceprint gate and the "hey_jarvis" wake model were dropped: the gate
   rejected its owner (0.24-0.30 against 0.45), and that model also fires on
   "Goodbye Jarvis".

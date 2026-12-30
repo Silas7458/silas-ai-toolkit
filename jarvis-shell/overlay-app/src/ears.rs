@@ -29,17 +29,15 @@ pub enum Sound {
 }
 
 // Phrases, spelled in the model's word pieces (the escaped mark starts a word).
-// ":" is how hard to favor a phrase, "#" how sure to be. Goodbye is the looser one:
-// a wrong goodbye only hangs up, a wrong hey opens a call.
+// ":" is how hard to favor a phrase, "#" how sure to be; both were tuned on
+// continuous speech with look-alike sentences.
 const PHRASES: &str = "\u{2581}HE Y \u{2581}JA R VI S :1.5 #0.2 @hey
-\u{2581}GOOD B Y E \u{2581}JA R VI S :2.0 #0.12 @bye
-\u{2581}GOOD \u{2581}BY E \u{2581}JA R VI S :2.0 #0.12 @bye
-\u{2581}B Y E \u{2581}JA R VI S :2.0 #0.12 @bye
-\u{2581}BY E \u{2581}JA R VI S :2.0 #0.12 @bye
-\u{2581}JA R VI S \u{2581}GOOD B Y E :2.0 #0.12 @bye
-\u{2581}JA R VI S \u{2581}GOOD \u{2581}BY E :2.0 #0.12 @bye
-\u{2581}JA R VI S \u{2581}S H U T \u{2581}DOWN :2.0 #0.12 @bye
-\u{2581}JA R VI S \u{2581}S H U T D OW N :2.0 #0.12 @bye
+\u{2581}GOOD B Y E \u{2581}JA R VI S :1.0 #0.25 @bye
+\u{2581}GOOD \u{2581}BY E \u{2581}JA R VI S :1.0 #0.25 @bye
+\u{2581}JA R VI S \u{2581}GOOD B Y E :1.0 #0.25 @bye
+\u{2581}JA R VI S \u{2581}GOOD \u{2581}BY E :1.0 #0.25 @bye
+\u{2581}JA R VI S \u{2581}S H U T \u{2581}DOWN :1.0 #0.25 @bye
+\u{2581}JA R VI S \u{2581}S H U T D OW N :1.0 #0.25 @bye
 ";
 
 pub fn spotter(model: &Path) -> Option<KeywordSpotter> {
@@ -59,21 +57,66 @@ pub fn spotter(model: &Path) -> Option<KeywordSpotter> {
     KeywordSpotter::create(&c)
 }
 
-pub fn feed(k: &KeywordSpotter, s: &OnlineStream, rate: i32, audio: &[f32]) -> Option<Phrase> {
-    s.accept_waveform(rate, audio);
-    let mut hit = None;
-    while k.is_ready(s) {
-        k.decode(s);
-        if let Some(r) = k.get_result(s) {
-            match r.keyword.as_str() {
-                "hey" => hit = Some(Phrase::Hey),
-                "bye" => hit = Some(Phrase::Bye),
-                _ => continue,
-            }
-            k.reset(s);
-        }
+/// Listens to one continuous sound source.
+///
+/// The model finds a phrase reliably only near the start of a stream: after other
+/// talking, one long stream missed 7 of 24. So a fresh stream starts every half
+/// second and lives 2.5 seconds, and every phrase falls whole inside one of them
+/// (24 of 24). A trace of noise covers the pure silence noise filters send.
+pub struct Ear {
+    rate: i32,
+    streams: Vec<(usize, OnlineStream)>,
+    at: usize,
+    quiet_until: usize,
+    seed: u32,
+}
+
+impl Ear {
+    pub fn new(rate: i32) -> Ear {
+        Ear { rate, streams: Vec::new(), at: 0, quiet_until: 0, seed: 1 }
     }
-    hit
+
+    fn noisy(&mut self, audio: impl Iterator<Item = f32>) -> Vec<f32> {
+        audio
+            .map(|x| {
+                self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                x + (self.seed as f32 / u32::MAX as f32 - 0.5) * 0.002
+            })
+            .collect()
+    }
+
+    pub fn hear(&mut self, k: &KeywordSpotter, audio: &[f32]) -> Option<Phrase> {
+        let second = self.rate as usize;
+        if self.streams.last().is_none_or(|(t, _)| self.at - t >= second / 2) {
+            let lead = self.noisy(std::iter::repeat_n(0.0, second / 2));
+            let s = k.create_stream();
+            s.accept_waveform(self.rate, &lead);
+            self.streams.push((self.at, s));
+        }
+        let now = self.at;
+        self.streams.retain(|(t, _)| now - t < second * 5 / 2);
+        let audio = self.noisy(audio.iter().copied());
+        self.at += audio.len();
+        let mut hit = None;
+        for (_, s) in &self.streams {
+            s.accept_waveform(self.rate, &audio);
+            while k.is_ready(s) {
+                k.decode(s);
+                match k.get_result(s).map(|r| r.keyword).as_deref() {
+                    Some("hey") => hit = Some(Phrase::Hey),
+                    Some("bye") => hit = Some(Phrase::Bye),
+                    _ => continue,
+                }
+                k.reset(s);
+            }
+        }
+        // neighboring streams hear the same phrase: count it once
+        if hit.is_some() && self.at >= self.quiet_until {
+            self.quiet_until = self.at + second * 3 / 2;
+            return hit;
+        }
+        None
+    }
 }
 
 type Packet = (bool, Vec<f32>); // (from the microphone?, first channel)
@@ -148,12 +191,13 @@ fn listen(model: &Path, stop: &AtomicBool, tell: impl Fn(Sound)) {
         let dead = Arc::new(AtomicBool::new(false));
         let mic = host.default_input_device().ok_or("no microphone".to_string()).and_then(|d| open(&d, true, tx.clone(), dead.clone()));
         let out = host.default_output_device().and_then(|d| open(&d, false, tx, dead.clone()).ok());
-        let (mic_s, out_s) = (k.create_stream(), k.create_stream());
+        let mut mic_ear = Ear::new(mic.as_ref().map_or(48000, |x| x.1));
+        let mut out_ear = Ear::new(out.as_ref().map_or(48000, |x| x.1));
         let (mut last_sound, mut last_tell) = (Instant::now(), Instant::now());
         let (mut m, mut o) = (0f32, 0f32);
         let mut pending: Option<(Phrase, Instant)> = None;
         let mut speakers: Option<(Phrase, Instant)> = None;
-        while let Ok((_, mic_rate)) = &mic {
+        while mic.is_ok() {
             if stopped() || dead.load(Ordering::Relaxed) || last_sound.elapsed() > Duration::from_secs(3) {
                 break; // turned off, or the device changed or went quiet: reopen
             }
@@ -165,13 +209,13 @@ fn listen(model: &Path, stop: &AtomicBool, tell: impl Fn(Sound)) {
                         tell(Sound::Mic(true));
                     }
                     m = m.max(level(&a, 18.0));
-                    if let Some(p) = feed(&k, &mic_s, *mic_rate, &a) {
+                    if let Some(p) = mic_ear.hear(&k, &a) {
                         pending = Some((p, Instant::now()));
                     }
                 }
                 Ok((false, a)) => {
                     o = o.max(level(&a, 3.0));
-                    if let Some(p) = feed(&k, &out_s, out.as_ref().map_or(48000, |x| x.1), &a) {
+                    if let Some(p) = out_ear.hear(&k, &a) {
                         speakers = Some((p, Instant::now()));
                     }
                 }

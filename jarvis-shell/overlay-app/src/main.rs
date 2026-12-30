@@ -41,6 +41,7 @@ enum Ev {
     Page(String),
     Sound(Sound),
     Call(Result<u32, String>),
+    CallOver,
     TrayClick,
     Menu(String),
 }
@@ -100,6 +101,29 @@ fn icon(look: Look) -> Icon {
     Icon::from_rgba(px, N as u32, N as u32).expect("icon")
 }
 
+/// Follow Claude Code's own call line, so the orb never claims a call that is over.
+fn watch(pid: u32, cancel: Arc<AtomicBool>, tell: EventLoopProxy<Ev>) {
+    std::thread::spawn(move || {
+        let (began, mut seen, mut missing) = (Instant::now(), false, 0);
+        while !cancel.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(500));
+            match claude::on_call(pid) {
+                Some(true) => (seen, missing) = (true, 0),
+                Some(false) => missing += 1,
+                None => {}
+            }
+            if seen && missing >= 3 {
+                let _ = tell.send_event(Ev::CallOver);
+                return;
+            }
+            if !seen && began.elapsed() > Duration::from_secs(12) {
+                let _ = tell.send_event(Ev::Call(Err("the call did not open".into())));
+                return;
+            }
+        }
+    });
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
     Idle,
@@ -123,7 +147,6 @@ struct Jarvis {
     pid: Option<u32>, // the Claude Code window the call was started in
     spot: Option<PhysicalPosition<i32>>,
     last_click: Option<Instant>,
-    last_hey: Option<Instant>,
 }
 
 impl Jarvis {
@@ -179,7 +202,6 @@ impl Jarvis {
         self.orb = Some(Orb { view, window, _ears: ears, cancel: Arc::new(AtomicBool::new(false)) });
         self.phase = Phase::Idle;
         self.mic_ok = true;
-        self.last_hey = None;
         log("orb shown, microphone on");
         self.refresh(None);
     }
@@ -194,7 +216,7 @@ impl Jarvis {
         // Also covers a call Silas started by typing: the keys go to the window he
         // used last, and do nothing if no call is on.
         let pid = self.pid.take();
-        if self.phase != Phase::Starting && why != "tray click" {
+        if self.phase != Phase::Starting && !matches!(why, "tray click" | "the call ended") {
             std::thread::spawn(move || {
                 if let Some(pid) = pid.or_else(|| claude::last_used(&[])) {
                     claude::hang_up(pid);
@@ -299,29 +321,25 @@ impl Jarvis {
             Ev::Sound(Sound::FromSpeakers(p)) => log(&format!("ignored {p:?}: it came from the computer's speakers")),
             Ev::Sound(Sound::Heard(Phrase::Bye)) => self.goodbye("heard goodbye"),
             Ev::Sound(Sound::Heard(Phrase::Hey)) => {
-                // Asking twice while a call seems to be on means it already ended
-                // some other way (hung up by keyboard), so start a new one.
-                let twice = self.last_hey.is_some_and(|t| t.elapsed() < Duration::from_secs(15));
-                self.last_hey = Some(Instant::now());
-                if self.phase == Phase::OnCall && twice {
-                    self.phase = Phase::Idle;
-                }
                 if self.phase == Phase::Idle {
-                    self.last_hey = None;
                     self.talk("heard Hey Jarvis");
                 } else {
                     log("heard Hey Jarvis, already on a call");
                 }
             }
             Ev::Call(Ok(pid)) => {
-                if self.orb.is_none() {
+                let Some(orb) = &self.orb else {
                     return claude::hang_up(pid); // goodbye landed in the same instant
-                }
+                };
                 log("call started");
+                watch(pid, orb.cancel.clone(), self.tell.clone());
                 self.pid = Some(pid);
                 self.phase = Phase::OnCall;
                 self.refresh(None);
             }
+            // Claude's own voice can end the call, and so can the keyboard
+            Ev::CallOver if self.phase == Phase::OnCall => self.goodbye("the call ended"),
+            Ev::CallOver => {}
             Ev::Call(Err(e)) => {
                 log(&format!("call NOT started: {e}"));
                 if self.orb.is_some() {
@@ -341,11 +359,11 @@ fn check(args: &[String]) -> bool {
             let k = ears::spotter(&home().join("model")).expect("model");
             for f in &args[1..] {
                 let w = sherpa_onnx::Wave::read(f).expect("wav");
-                let s = k.create_stream();
+                let mut ear = ears::Ear::new(w.sample_rate());
                 let mut hits = Vec::new();
                 let quiet = vec![0f32; w.sample_rate() as usize];
                 for c in w.samples().chunks(1600).chain(quiet.chunks(1600)) {
-                    hits.extend(ears::feed(&k, &s, w.sample_rate(), c));
+                    hits.extend(ear.hear(&k, c));
                 }
                 println!("{f} {hits:?}");
             }
@@ -374,6 +392,7 @@ fn check(args: &[String]) -> bool {
         }
         Some("--keys") => claude::text(args[1].parse().expect("pid"), &args[2]),
         Some("--screen") => claude::screen(args[1].parse().expect("pid")).iter().for_each(|l| println!("{l}")),
+        Some("--oncall") => println!("{:?}", claude::on_call(args[1].parse().expect("pid"))),
         Some("--which") => println!("{:?}", claude::last_used(&[])),
         _ => return false,
     }
@@ -412,7 +431,6 @@ fn main() {
         pid: None,
         spot: None,
         last_click: None,
-        last_hey: None,
     };
     event_loop.run(move |event, target, flow| {
         *flow = ControlFlow::Wait;

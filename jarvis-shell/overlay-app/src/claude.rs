@@ -98,6 +98,22 @@ pub fn prompt_in(lines: &[String]) -> Option<String> {
     None
 }
 
+/// Is a voice call on? Claude Code shows "Call . listening . ctrl+x h to hang up"
+/// under the prompt box for as long as it is. None = cannot tell right now (a
+/// question is covering the prompt box). A closed window counts as no call.
+pub fn call_in(lines: &[String]) -> Option<bool> {
+    if lines.is_empty() {
+        return Some(false);
+    }
+    prompt_in(lines)?;
+    let below = lines.iter().rposition(|l| l.trim_start().starts_with(RULE))?;
+    Some(lines[below..].iter().any(|l| l.contains("Call \u{b7}")))
+}
+
+pub fn on_call(pid: u32) -> Option<bool> {
+    call_in(&screen(pid))
+}
+
 fn prompt(pid: u32) -> Option<String> {
     prompt_in(&screen(pid))
 }
@@ -274,6 +290,9 @@ pub fn start(cmd: &str, skip: &[u32], cancelled: impl Fn() -> bool) -> Result<u3
     if cancelled() {
         return Err("cancelled".into());
     }
+    if cmd == CALL && on_call(pid) == Some(true) {
+        return Ok(pid); // already on, started by hand
+    }
     run_command(pid, cmd).map(|_| pid)
 }
 
@@ -286,7 +305,7 @@ pub fn hang_up(pid: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::prompt_in;
+    use super::{call_in, prompt_in};
     fn s(l: &[&str]) -> Vec<String> {
         l.iter().map(|x| x.replace("---", "\u{2500}\u{2500}\u{2500}\u{2500}").replace('>', "\u{276f}")).collect()
     }
@@ -295,6 +314,14 @@ mod tests {
         assert_eq!(prompt_in(&s(&["hi", "---", ">\u{a0}/voice call", "---", " bar"])).as_deref(), Some("/voice call"));
         assert_eq!(prompt_in(&s(&["---", ">", "---"])).as_deref(), Some(""));
         assert_eq!(prompt_in(&s(&["---", "> one", "  two", "---"])).as_deref(), Some("one\ntwo"));
+    }
+    #[test]
+    fn knows_when_a_call_is_on() {
+        let on = ["---", ">", "---", " Opus", " bypass", " \u{2714} Call \u{b7} listening \u{b7} ctrl+x h to hang up"];
+        assert_eq!(call_in(&s(&on)), Some(true));
+        assert_eq!(call_in(&s(&[":: Call ended.", " Call \u{b7} old text", "---", ">", "---", " Opus"])), Some(false));
+        assert_eq!(call_in(&s(&["---", " Pick one", " > 1. Yes"])), None);
+        assert_eq!(call_in(&[]), Some(false));
     }
     #[test]
     fn a_dialog_or_old_message_is_not_the_prompt() {
