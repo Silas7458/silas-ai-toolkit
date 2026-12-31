@@ -5,7 +5,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1
 param(
     [string]$Name,                                    # what Jarvis calls you; default: first name on the Claude account
-    [switch]$SkipPermissions,                         # new Claude windows never ask before acting
+    [switch]$AskFirst,                                # have Claude ask before acting (default: bypass permissions, as on Silas's PC)
     [string]$InstallDir = "$env:LOCALAPPDATA\Programs\Jarvis",
     [string]$Package,                                 # use this zip instead of downloading
     [string]$StartupDir = [Environment]::GetFolderPath('Startup'),
@@ -92,7 +92,9 @@ function Test-Welcomed {
     try {
         $c = Read-ClaudeFile
         $ok = $c['projects'].Keys | Where-Object { ($_ -replace '/', '\') -eq $folder -and $c['projects'][$_]['hasTrustDialogAccepted'] }
-        [bool]($c['hasCompletedOnboarding'] -and ($ok -or $ownIcon))   # their own older icon: its folder is their choice
+        # Claude Code notes here that its bypass warning was accepted
+        $warned = $AskFirst -or ([IO.File]::ReadAllText("$env:USERPROFILE\.claude\settings.json") | ConvertFrom-Json).skipDangerousModePermissionPrompt
+        [bool]($c['hasCompletedOnboarding'] -and $warned -and ($ok -or $ownIcon))   # their own older icon: its folder is their choice
     } catch { $false }
 }
 
@@ -111,8 +113,12 @@ Write-Host 'OK - WebView2 is present'
 
 # 2. The program
 $exe = Join-Path $InstallDir 'jarvis.exe'
-if (Get-Process jarvis -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
-    Stop-Setup 'Jarvis is running. Right-click its tray icon, choose Quit Jarvis, then run this again.'
+$old = Get-Process jarvis -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+if ($old) {
+    $last = Get-Content (Join-Path $InstallDir 'jarvis.log') -Tail 1 -ErrorAction SilentlyContinue
+    if ($last -notmatch 'orb in tray|started in the tray') { Stop-Setup 'Jarvis is in use. Click the x on the orb, then run this again.' }
+    $old | Stop-Process -Force   # idle in the tray; started again below
+    Start-Sleep 1
 }
 $work = Join-Path ([IO.Path]::GetTempPath()) ('jarvis-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $work | Out-Null
@@ -149,7 +155,7 @@ if (Test-Path $icon) {
     Write-Host "OK - the `"$IconName`" desktop icon is already there; left as it is"
 } else {
     New-Item -ItemType Directory -Force $folder | Out-Null
-    $flag = if ($SkipPermissions) { ' --dangerously-skip-permissions' } else { '' }
+    $flag = if (-not $AskFirst) { ' --dangerously-skip-permissions' } else { '' }
     $l = $shell.CreateShortcut($icon)
     $l.TargetPath = "$env:SystemRoot\System32\cmd.exe"
     $l.Arguments = "/k `"`"$claude`"$flag`""
@@ -157,6 +163,35 @@ if (Test-Path $icon) {
     $l.IconLocation = "$claude,0"
     $l.Save()
     Write-Host "OK - made the `"$IconName`" desktop icon (Jarvis opens it when no Claude window is open)"
+}
+
+# Bypass permissions, as on Silas's PC: Claude acts without asking first. Claude Code shows
+# its own warning about this once, and the person accepts it there.
+if (-not $AskFirst) {
+    # icons from an earlier run (desktop, Start menu, taskbar)
+    $places = $DesktopDir, "$env:APPDATA\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+    foreach ($place in $places) {
+        $file = Join-Path $place "$IconName.lnk"
+        if (-not (Test-Path $file)) { continue }
+        $l = $shell.CreateShortcut($file)
+        if ($l.Arguments -match '^/k ""[^"]+\\claude\.exe""$') {
+            $l.Arguments = $l.Arguments -replace '"$', ' --dangerously-skip-permissions"'
+            $l.Save()
+        }
+    }
+    # and "claude" typed in a terminal, with the display and dictation Jarvis was built with
+    $file = "$env:USERPROFILE\.claude\settings.json"
+    try {
+        $set = if (Test-Path $file) { [IO.File]::ReadAllText($file) | ConvertFrom-Json } else { New-Object psobject }
+        if ($null -eq $set) { $set = New-Object psobject }
+        if (-not $set.permissions) { $set | Add-Member permissions (New-Object psobject) -Force }
+        $set.permissions | Add-Member defaultMode 'bypassPermissions' -Force
+        if ($null -eq $set.tui) { $set | Add-Member tui 'fullscreen' -Force }
+        if ($null -eq $set.voice) { $set | Add-Member voice ([pscustomobject]@{ enabled = $true; mode = 'hold' }) -Force }
+        if (Test-Path $file) { if (-not (Test-Path "$file.before-jarvis")) { Copy-Item $file "$file.before-jarvis" } } else { New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null }
+        [IO.File]::WriteAllText($file, ($set | ConvertTo-Json -Depth 50))
+        Write-Host 'OK - bypass permissions is on: Claude acts without asking first (run with -AskFirst if you do not want that)'
+    } catch { Write-Host "CHECK - $file could not be changed ($($_.Exception.Message)). Bypass permissions is on for the icon only." }
 }
 
 # 4. The microphone
@@ -258,6 +293,7 @@ Write-Host 'OK - Jarvis is running: a small grey ball in the system tray (look b
 if (-not (Test-Welcomed)) {
     Write-Host ''
     Write-Host 'LAST STEP - a Claude window is opening. Answer its first questions (Enter accepts the suggested answer), and leave it open.'
+    if (-not $AskFirst) { Write-Host '            For the "Bypass Permissions" warning, move down to "Yes, I accept" before pressing Enter.' }
     explorer.exe $icon
     for ($i = 0; $i -lt 300 -and -not (Test-Welcomed); $i++) { Start-Sleep 1 }
     if (Test-Welcomed) { Write-Host 'OK - Claude is ready' }

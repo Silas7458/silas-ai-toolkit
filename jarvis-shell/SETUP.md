@@ -15,7 +15,8 @@ irm https://raw.githubusercontent.com/Silas7458/silas-ai-toolkit/main/jarvis-she
 It installs Claude Code with Anthropic's own installer, opens the browser to sign in,
 makes the `claude` command work in the terminal, and sets up Jarvis. The person signs in,
 clicks Yes when Windows asks about the taskbar, and answers Claude's first questions
-(Enter accepts the suggested answer). If it stops, paste the line again; it continues.
+(Enter accepts the suggested answer; for the Bypass Permissions warning, move down to
+"Yes, I accept"). If it stops, paste the line again; it continues.
 
 A paid Claude plan is needed (Pro, Max, Ultra, Team or Enterprise). The free plan does
 not include Claude Code.
@@ -37,7 +38,8 @@ Rust, Node and Visual Studio are not needed. They are only for changing the code
 Do these without asking questions. The person's part is one Yes click and the first
 "Hey Jarvis".
 
-1. **Say in two or three lines what will change** (the list is below), and that Windows
+1. **Say in two or three lines what will change** (the list is below), including that
+   bypass permissions will be on, so Claude acts without asking first, and that Windows
    will show one prompt about the taskbar, where they should choose **Yes**.
 2. **Download the setup, read it, and run it.** Allow it 5 minutes; it normally takes
    well under one.
@@ -56,7 +58,8 @@ Do these without asking questions. The person's part is one Yes click and the fi
 
    | The reason says | Do this |
    |---|---|
-   | Unknown command, or unknown mode "call" | Run `claude update`, then have them close and reopen Claude Code and say "Hey Jarvis" again. If it says the same on the newest version, their account does not have voice calls yet. Tell them that; Jarvis will work as is once it does. |
+   | Unknown command | Run `claude update`, then have them close and reopen Claude Code and say "Hey Jarvis" again. |
+   | Unknown mode "call" | On a current version this means Anthropic has not switched terminal voice calls on for their account yet; it is being done account by account, and nothing on the PC changes it ([reports](https://github.com/anthropics/claude-code/issues/118885)). Jarvis will work as is once it is on. Until then: the **Talk to Claude** button in the Claude desktop app or at claude.ai/code, or hold the space bar in the terminal to dictate. |
    | Something about signing in or the account | Have them run `/login` with their Claude account, then try again. |
    | Something about the microphone | Fix the Windows microphone setting or the default input, then try again. |
    | "is waiting on something in its window" | A question is open in Claude Code. Have them answer it, then try again. |
@@ -69,6 +72,11 @@ It is finished when "Hey Jarvis" has opened a real call, not when the script end
 - `Jarvis.lnk` in the Startup folder, so it starts at sign-in with the microphone off.
 - A "Claude Code IDE" icon on the desktop, in the Start menu and on the taskbar. An
   icon of that name that is already there is left alone.
+- **Bypass permissions is turned on** (`~/.claude/settings.json` and the icon): Claude runs
+  commands and changes or deletes files without asking first. Claude Code shows its own
+  warning once, which the person accepts. Use `-AskFirst` to leave this out.
+- In the same file, only if not set already: full-screen display, and dictation by holding
+  the space bar. The old file is kept as `settings.json.before-jarvis`.
 - The Windows setting that keeps the Jarvis tray icon in view.
 - Claude Code is installed if it is missing, and updated if it is older than 2.1.358, the
   version Jarvis was tested with. Its folder is added to the user PATH.
@@ -80,10 +88,7 @@ Claude Code's own file on the PC (`.claude.json`). Nothing is sent anywhere.
 
 ## Options
 - `-Name "Sam"`: have Jarvis use another name. Later: edit `name.txt` in the folder above.
-- `-SkipPermissions`: Claude windows opened from the icon never ask before running
-  commands (`--dangerously-skip-permissions`), so Claude can change or delete files
-  without checking first. Use it only if the person asks for it. It applies when the
-  icon is made, so delete an existing "Claude Code IDE" icon first.
+- `-AskFirst`: leave Claude asking before it acts. Without it, bypass permissions is on.
 
 ## If something is wrong
 - Read `%LOCALAPPDATA%\Programs\Jarvis\jarvis.log` first; it records every step.
