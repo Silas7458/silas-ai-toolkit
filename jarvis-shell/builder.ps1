@@ -34,8 +34,9 @@ function Add-Npm($package, $command) {
 
 function Add-GitHub {
     if (-not (Test-Runs 'gh')) {
-        Write-Host 'Installing the GitHub tool. Windows may ask to allow it: choose Yes.'
-        winget install --id GitHub.cli -e --source winget --silent --disable-interactivity --accept-source-agreements --accept-package-agreements | Out-Null
+        Write-Host 'Installing the GitHub tool...'
+        if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw "this Windows has no winget; update 'App Installer' in the Microsoft Store" }
+        winget install --id GitHub.cli -e --scope user --source winget --silent --disable-interactivity --accept-source-agreements --accept-package-agreements | Out-Null
         Update-Path
         if (-not (Test-Runs 'gh')) { throw 'the GitHub tool did not install' }
     }

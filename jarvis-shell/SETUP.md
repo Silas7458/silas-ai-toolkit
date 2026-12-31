@@ -34,14 +34,25 @@ not include Claude Code.
 
 Rust and Visual Studio are not needed. They are only for changing the code.
 
+## What has to be true first
+The setup checks all of this before it changes anything, and says what to do if it is not.
+
+| For | It needs |
+|---|---|
+| Everything | 64-bit Windows 10 (1809) or 11, not in S mode; 5 GB free; internet that reaches claude.ai, github.com and npmjs.org; a clock that is right; permission to run scripts |
+| Claude Code | A paid Claude plan and a browser to sign in with |
+| Jarvis | WebView2, a microphone, and Smart App Control not blocking it. A call also needs `/voice call` to be on for the account |
+| Git, Node.js, Python | Nothing more: no admin password, no Microsoft Store |
+| Browser control | Node.js, and Chrome or Edge |
+| Builder tools | Git, Node.js, winget for GitHub's tool, and a free account for each service |
+
 ## Steps for Claude
 Do these without asking questions. The person's part is one Yes click and the first
 "Hey Jarvis".
 
 1. **Say in two or three lines what will change** (the list is below), including that
    bypass permissions will be on, so Claude acts without asking first, and that Windows
-   will show a prompt about the taskbar, and one for Node.js if it is missing, where they
-   should choose **Yes**.
+   will show one prompt about the taskbar, where they should choose **Yes**.
 2. **Download the setup, read it, and run it.** Allow it 15 minutes when Git,
    Node.js and Python have to be installed; without them it takes under one.
    ```powershell
@@ -85,8 +96,9 @@ It is finished when "Hey Jarvis" has opened a real call, not when the script end
 - A `Claude` folder in the user folder, where the icon opens Claude.
 - The core toolbox, each piece only if missing (`-NoTools` leaves it out). Jarvis works
   without it.
-  - Git, Node.js and Python: what Claude writes and runs programs with. Windows asks for a
-    Yes for Node.js.
+  - Git, Node.js and Python: what Claude writes and runs programs with. They come straight
+    from their makers into `%LOCALAPPDATA%\Programs`, checked before use, with no admin
+    password. Windows' own installer (winget) is the backup.
   - Browser control ([Playwright CLI](https://github.com/microsoft/playwright-cli)) and its
     skill: Claude can use websites and check its own work. Uses Chrome, or Edge without it.
   - [Context7](https://context7.com): current instructions for the software Claude uses.

@@ -28,8 +28,32 @@ $Sha256 = '53c2151dc4b371c8ed3afb14bb78de12a0d3fa179b3cec2f4dd3ebb2accf9d38'
 
 function Stop-Setup($why) { Write-Host "FAIL - $why"; exit 1 }
 
+# 0. Is the PC itself ready? Everything after this stands on these, so they come first.
+$policy = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue
+if ("$($ExecutionContext.SessionState.LanguageMode)" -ne 'FullLanguage') { Stop-Setup 'this PC only allows approved scripts (a work or school rule). Ask whoever manages it.' }
+if (-not [Environment]::Is64BitOperatingSystem) { Stop-Setup 'this needs 64-bit Windows.' }
+if ([Environment]::OSVersion.Version.Build -lt 17763) { Stop-Setup 'Windows is too old. Run Windows Update until it is at least Windows 10 version 1809, then run this again.' }
+if ($policy.SkuPolicyRequired -eq 1) { Stop-Setup 'Windows is in S mode, which only allows Microsoft Store apps. Settings > System > Activation > "Switch out of S mode" (free, cannot be undone), then run this again.' }
+$free = [math]::Floor((Get-PSDrive $env:SystemDrive.TrimEnd(':')).Free / 1GB)
+if ($free -lt 5) { Stop-Setup "only $free GB is free on $env:SystemDrive. Free up at least 5 GB, then run this again." }
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$off = 0
+foreach ($place in 'https://downloads.claude.ai/claude-code-releases/latest', 'https://github.com', 'https://registry.npmjs.org/npm/latest') {
+    $ok = $false
+    foreach ($try in 1, 2, 3) {
+        try {
+            $r = Invoke-WebRequest $place -UseBasicParsing -TimeoutSec 20
+            $off = [math]::Abs(([datetime]::UtcNow - ([datetimeoffset]::Parse("$($r.Headers['Date'])")).UtcDateTime).TotalMinutes)
+            $ok = $true; break
+        } catch { $why = $_.Exception.Message; Start-Sleep 2 }
+    }
+    if (-not $ok) { Stop-Setup "cannot reach $(([uri]$place).Host) ($why). Check the internet connection, the date and time, and any VPN or parental control, then run this again." }
+}
+if ($off -gt 5) { Write-Host "CHECK - the PC's clock is about $([int]$off) minutes off, which breaks sign-ins. Settings > Time & language > Date & time > Sync now." }
+if ($policy.VerifiedAndReputablePolicyState -eq 1) { Write-Host 'CHECK - Smart App Control is on. It blocks programs Windows does not know, and Jarvis is one. If it does, the setup says so below.' }
+Write-Host "OK - the PC is ready ($free GB free, internet works)"
+
 # 1. What Jarvis needs on the PC
-if (-not [Environment]::Is64BitOperatingSystem) { Stop-Setup 'Jarvis needs 64-bit Windows.' }
 
 function Find-Claude {
     $c = @("$env:USERPROFILE\.local\bin\claude.exe")
@@ -239,8 +263,12 @@ try {
 # 4. The microphone
 $mic = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
 $denied = $mic, "$mic\NonPackaged" | Where-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).Value -eq 'Deny' }
-$heard = & $exe --listen 4 | Out-String
-if ($heard -match 'microphone working: true') {
+$blocked = $false
+$heard = try { & $exe --listen 4 | Out-String } catch { $blocked = $true; "$($_.Exception.Message)" }
+if ($blocked) {
+    Write-Host "CHECK - Windows would not run Jarvis: $("$heard".Trim())"
+    Write-Host '        If Smart App Control did this, only the owner of the PC can decide: Windows Security > App & browser control > Smart App Control > Off. That lowers protection for the whole PC, and Windows may not let it be turned on again without a reset. Claude Code works without Jarvis.'
+} elseif ($heard -match 'microphone working: true') {
     Write-Host 'OK - Jarvis can use the microphone'
 } else {
     Write-Host 'CHECK - Jarvis could not open the microphone. Plug one in and make it the default input.'
@@ -264,14 +292,98 @@ function Test-Runs($name) {   # really runs? a new PC has a "python" that only o
     $said = cmd.exe /c "$name --version 2>nul"
     ($LASTEXITCODE -eq 0) -and ("$said" -match '\d+\.\d+')
 }
-function Add-Tool($title, $id, $command, $scope) {
-    if (Test-Runs $command) { return "OK - $title is already here" }
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return "CHECK - $title was not installed: this Windows has no winget. Update 'App Installer' in the Microsoft Store and run this again." }
-    Write-Host "Installing $title..."
-    winget install --id $id -e --scope $scope --source winget --silent --disable-interactivity --accept-source-agreements --accept-package-agreements | Out-Null
-    $code = $LASTEXITCODE
+function Test-Works($command) {   # and does its real job, with the parts other tools lean on
+    if (-not (Test-Runs $command)) { return $false }
+    $probe = switch ($command) {
+        'git' { "git init -q `"$([IO.Path]::GetTempPath())jarvis-git-test`"" }
+        'node' { 'node -e "require(\"https\");require(\"crypto\")" && npm --version' }
+        'python' { 'python -c "import ssl, sqlite3, venv, pip"' }
+    }
+    cmd.exe /c "$probe >nul 2>nul"
+    $good = $LASTEXITCODE -eq 0
+    Remove-Item "$([IO.Path]::GetTempPath())jarvis-git-test" -Recurse -Force -ErrorAction SilentlyContinue
+    $good
+}
+function Add-UserPath($dirs) {   # in front, ahead of the Store's stand-ins
+    $now = [string](Get-Item $PathKey).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+    $rest = $now -split ';' | Where-Object { $_ -and $_ -notin $dirs }
+    Set-ItemProperty $PathKey Path ((@($dirs) + $rest) -join ';') -Type ExpandString
+    [Environment]::SetEnvironmentVariable('JARVIS_SETUP', $null, 'User')
     Update-Path
-    if (Test-Runs $command) { "OK - installed $title" } else { "CHECK - $title did not install (winget code $code). Run this again, or install it later; Jarvis still works." }
+}
+# The backup way: is Windows' own installer ready? On a new PC it is registered a while after the first sign-in.
+function Test-Winget {
+    if (-not (Test-Runs 'winget')) {
+        try { Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe -ErrorAction Stop } catch { }
+        Update-Path
+        $env:Path += ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
+    }
+    if (-not (Test-Runs 'winget')) { return $false }
+    cmd.exe /c 'winget source update --name winget --disable-interactivity >nul 2>nul'
+    $true
+}
+# The first way: the makers' own ready-to-run copies. No installer, no admin, no waiting for
+# another installer to finish. Each download is checked before it is used.
+function Get-Checked($url, $file, $sha256) {
+    Invoke-WebRequest $url -OutFile $file -UseBasicParsing
+    if ($sha256 -and (Get-FileHash $file -Algorithm SHA256).Hash -ne $sha256) { throw 'the download does not match its checksum' }
+}
+function Add-Direct($command) {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('get-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory $tmp | Out-Null
+    $tar = "$env:SystemRoot\System32\tar.exe"
+    $home1 = "$env:LOCALAPPDATA\Programs"
+    New-Item -ItemType Directory -Force $home1 | Out-Null
+    try {
+        switch ($command) {
+            'git' {
+                $rel = Invoke-RestMethod 'https://api.github.com/repos/git-for-windows/git/releases/latest'
+                $a = $rel.assets | Where-Object { $_.name -like 'PortableGit-*-64-bit.7z.exe' } | Select-Object -First 1
+                Get-Checked $a.browser_download_url "$tmp\git.exe" ($a.digest -replace '^sha256:')
+                $to = "$home1\Git"
+                Start-Process "$tmp\git.exe" "-y -o`"$to`"" -Wait -WindowStyle Hidden
+                if (-not (Test-Path "$to\cmd\git.exe")) { throw 'it did not unpack' }
+                Add-UserPath @("$to\cmd")
+            }
+            'node' {
+                $list = Invoke-RestMethod 'https://nodejs.org/dist/index.json'   # its own line: PowerShell hands the list over in one piece
+                $v = ($list | Where-Object { $_.lts } | Select-Object -First 1).version
+                $name = "node-$v-win-x64"
+                $sum = ((Invoke-WebRequest "https://nodejs.org/dist/$v/SHASUMS256.txt" -UseBasicParsing).Content -split "`n" | Where-Object { $_ -match "$name\.zip" }) -split '\s+' | Select-Object -First 1
+                if (-not $sum) { throw 'no checksum for Node.js' }
+                Get-Checked "https://nodejs.org/dist/$v/$name.zip" "$tmp\node.zip" $sum
+                & $tar -xf "$tmp\node.zip" -C $tmp
+                Remove-Item "$home1\nodejs" -Recurse -Force -ErrorAction SilentlyContinue
+                Move-Item "$tmp\$name" "$home1\nodejs"
+                Add-UserPath @("$home1\nodejs")
+            }
+            'python' {
+                Get-Checked 'https://www.nuget.org/api/v2/package/python/3.13.17' "$tmp\python.zip"
+                & $tar -xf "$tmp\python.zip" -C $tmp tools
+                $sig = Get-AuthenticodeSignature "$tmp\tools\python.exe"
+                if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Python Software Foundation') { throw 'Python is not signed by its makers' }
+                Remove-Item "$home1\Python313" -Recurse -Force -ErrorAction SilentlyContinue
+                Move-Item "$tmp\tools" "$home1\Python313"
+                Add-UserPath @("$home1\Python313", "$home1\Python313\Scripts")
+            }
+        }
+    } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+function Add-Tool($title, $id, $command, $scope) {
+    Update-Path
+    if (Test-Works $command) { return "OK - $title is already here and works" }
+    Write-Host "Installing $title..."
+    $why = 'it does not run'
+    try { Add-Direct $command } catch { $why = $_.Exception.Message }
+    if (Test-Works $command) { return "OK - installed $title" }
+    if (Test-Winget) {
+        Write-Host "That did not work ($why). Trying Windows' own installer; choose Yes if Windows asks..."
+        $p = Start-Process winget "install --id $id -e --scope $scope --source winget --silent --disable-interactivity --accept-source-agreements --accept-package-agreements" -PassThru -WindowStyle Hidden
+        if (-not $p.WaitForExit(600000)) { $p.Kill() }   # stuck behind another installer
+        Update-Path
+        if (Test-Works $command) { return "OK - installed $title" }
+    }
+    "CHECK - $title did not install ($why). Run this again, or install it later; Jarvis still works."
 }
 function Add-Browser {
     Update-Path
@@ -285,6 +397,8 @@ function Add-Browser {
     # a PC with Edge but no Chrome: say so, or it looks for Chrome and fails
     $chrome = $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA | Where-Object { $_ -and (Test-Path "$_\Google\Chrome\Application\chrome.exe") }
     $conf = "$env:USERPROFILE\.playwright\cli.config.json"
+    $edge = $env:ProgramFiles, ${env:ProgramFiles(x86)} | Where-Object { $_ -and (Test-Path "$_\Microsoft\Edge\Application\msedge.exe") }
+    if (-not $chrome -and -not $edge) { return 'CHECK - browser control needs Chrome or Edge, and this PC has neither. Install one, then run this again.' }
     if (-not $chrome -and -not (Test-Path $conf)) {
         New-Item -ItemType Directory -Force (Split-Path $conf) | Out-Null
         [IO.File]::WriteAllText($conf, '{ "browser": { "browserName": "chromium", "launchOptions": { "channel": "msedge" } } }')
@@ -314,7 +428,6 @@ function Add-Context7 {
 }
 if (-not $NoTools) {
     Write-Host (Add-Tool 'Git' 'Git.Git' 'git' 'user')
-    if (-not (Test-Runs 'node')) { Write-Host 'Windows may ask to allow the Node.js installer. Choose Yes.' }
     Write-Host (Add-Tool 'Node.js' 'OpenJS.NodeJS.LTS' 'node' 'machine')
     Write-Host (Add-Tool 'Python' 'Python.Python.3.13' 'python' 'user')
     foreach ($step in 'Add-Browser', 'Add-Context7') {
@@ -387,6 +500,7 @@ try { Write-Host (Add-TaskbarPin) } catch { Write-Host "CHECK - the taskbar icon
 
 # 6. Start it, the same way Windows will at sign-in
 if ($NoStart) { Write-Host 'Done (not started).'; exit 0 }
+if ($blocked) { Write-Host 'Done, without Jarvis (see CHECK above).'; exit 0 }
 explorer.exe $auto
 $running = $false
 for ($i = 0; $i -lt 20 -and -not $running; $i++) {
