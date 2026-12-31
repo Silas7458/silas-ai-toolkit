@@ -5,15 +5,29 @@ Written for Claude Code to follow on the new PC. A person can follow it too.
 Jarvis is a tray icon and an orb. Say "Hey Jarvis" and it runs `/voice call` in
 Claude Code; say "Goodbye Jarvis" and it hangs up. README.md has the full details.
 
-## Paste this into Claude Code
+## New PC without Claude Code: one line
+Open the Start menu, type `PowerShell`, press Enter, paste this and press Enter:
+
+```powershell
+irm https://raw.githubusercontent.com/Silas7458/silas-ai-toolkit/main/jarvis-shell/start.ps1 | iex
+```
+
+It installs Claude Code with Anthropic's own installer, opens the browser to sign in,
+makes the `claude` command work in the terminal, and sets up Jarvis. The person signs in,
+clicks Yes when Windows asks about the taskbar, and answers Claude's first questions
+(Enter accepts the suggested answer). If it stops, paste the line again; it continues.
+
+A paid Claude plan is needed (Pro, Max, Ultra, Team or Enterprise). The free plan does
+not include Claude Code.
+
+## Claude Code is already there: paste this into it
 > Set up Jarvis on this computer by following
 > https://github.com/Silas7458/silas-ai-toolkit/blob/main/jarvis-shell/SETUP.md -
 > do all of it yourself and only stop if something fails.
 
 ## What it needs
 - 64-bit Windows 11 (built and tested there; Windows 10 is untested).
-- Claude Code, native install, so that `claude.exe` exists:
-  `irm https://claude.ai/install.ps1 | iex` in PowerShell.
+- Claude Code, native install (`claude.exe`). The setup installs it if it is missing.
 - Claude Code signed in with a Claude account, not an API key.
 - A microphone.
 
@@ -56,11 +70,13 @@ It is finished when "Hey Jarvis" has opened a real call, not when the script end
 - A "Claude Code IDE" icon on the desktop, in the Start menu and on the taskbar. An
   icon of that name that is already there is left alone.
 - The Windows setting that keeps the Jarvis tray icon in view.
-- Claude Code is updated if it is older than 2.1.358, the version Jarvis was tested with.
+- Claude Code is installed if it is missing, and updated if it is older than 2.1.358, the
+  version Jarvis was tested with. Its folder is added to the user PATH.
+- A `Claude` folder in the user folder, where the icon opens Claude.
 - The Microsoft WebView2 runtime, only if it is missing (Windows 11 has it).
 
-It reads the person's first name and the list of trusted folders from Claude Code's own
-file on the PC (`.claude.json`). Nothing is sent anywhere.
+It reads the person's first name, and whether Claude's first questions are answered, from
+Claude Code's own file on the PC (`.claude.json`). Nothing is sent anywhere.
 
 ## Options
 - `-Name "Sam"`: have Jarvis use another name. Later: edit `name.txt` in the folder above.

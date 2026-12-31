@@ -1,5 +1,6 @@
-# Install Jarvis on this PC from the ready-made package. No admin rights, no Rust,
-# no Node. Safe to run again. SETUP.md explains the steps. ASCII only.
+# Install Jarvis on this PC from the ready-made package, and Claude Code too if it is
+# missing. No admin rights, no Rust, no Node. Safe to run again. SETUP.md explains the
+# steps. ASCII only.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1
 param(
@@ -10,6 +11,7 @@ param(
     [string]$StartupDir = [Environment]::GetFolderPath('Startup'),
     [string]$DesktopDir = "$env:USERPROFILE\Desktop", # Jarvis looks for the Claude icon here
     [string]$IconName = 'Claude Code IDE',            # Jarvis looks for this name; change it only to test
+    [string]$PathKey = 'HKCU:\Environment',           # where the user PATH is kept; change it only to test
     [switch]$NoStart
 )
 $ErrorActionPreference = 'Stop'
@@ -22,12 +24,31 @@ function Stop-Setup($why) { Write-Host "FAIL - $why"; exit 1 }
 # 1. What Jarvis needs on the PC
 if (-not [Environment]::Is64BitOperatingSystem) { Stop-Setup 'Jarvis needs 64-bit Windows.' }
 
-$claude = @(Get-Command claude -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
-$claude += "$env:USERPROFILE\.local\bin\claude.exe"
-$claude = $claude | Where-Object { $_ -like '*\claude.exe' -and (Test-Path $_) } | Select-Object -First 1
-if (-not $claude) {
-    Stop-Setup 'claude.exe was not found. Install the native Claude Code (irm https://claude.ai/install.ps1 | iex), then run this again.'
+function Find-Claude {
+    $c = @(Get-Command claude -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
+    $c += "$env:USERPROFILE\.local\bin\claude.exe"
+    $c | Where-Object { $_ -like '*\claude.exe' -and (Test-Path $_) } | Select-Object -First 1
 }
+$claude = Find-Claude
+if (-not $claude) {
+    Write-Host 'Installing Claude Code with its official installer (claude.ai). This takes a minute or two...'
+    # a separate process: that script ends with "exit", which would stop this one
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command 'irm https://claude.ai/install.ps1 | iex' | Out-Host
+    $claude = Find-Claude
+    if (-not $claude) { Stop-Setup 'Claude Code did not install. The lines above say why.' }
+}
+
+# make "claude" work in any new terminal window
+$bin = Split-Path $claude
+$key = Get-Item $PathKey
+$path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+$all = ($path -split ';') + ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';') | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') }
+if ($bin -notin $all) {
+    Set-ItemProperty $PathKey Path ((@($path.TrimEnd(';'), $bin) | Where-Object { $_ }) -join ';') -Type ExpandString
+    [Environment]::SetEnvironmentVariable('JARVIS_SETUP', $null, 'User')   # tells Windows the settings changed
+    Write-Host 'OK - the "claude" command works in terminal windows opened from now on'
+}
+
 $tested = [version]'2.1.358'
 $have = { [version]([regex]::Match((& $claude --version), '\d+\.\d+\.\d+').Value) }
 if ((& $have) -lt $tested) {
@@ -37,21 +58,43 @@ if ((& $have) -lt $tested) {
 }
 Write-Host "OK - Claude Code $(& $have) at $claude (Jarvis was tested with $tested)"
 
-# From Claude Code's own file on this PC: the first name, and which folders are already
-# trusted (so a window Jarvis opens does not stop at the "trust this folder" question)
-$account = $null; $trusted = @()
-try {
+function Test-SignedIn { try { [bool]((& $claude auth status --json | Out-String | ConvertFrom-Json).loggedIn) } catch { $false } }
+if (-not (Test-SignedIn)) {
+    Write-Host ''
+    Write-Host 'SIGN IN - your browser will open. Sign in with your Claude account and approve, then come back here.'
+    Write-Host '          Claude Code needs a paid Claude plan (Pro, Max, Ultra, Team or Enterprise); the free plan does not include it.'
+    & $claude auth login --claudeai
+    if (-not (Test-SignedIn)) { Stop-Setup 'not signed in to Claude yet. Run this again to finish; it continues where it stopped.' }
+}
+Write-Host 'OK - signed in to Claude'
+
+# From Claude Code's own file on this PC: the first name
+function Read-ClaudeFile {
     Add-Type -AssemblyName System.Web.Extensions
     $json = New-Object Web.Script.Serialization.JavaScriptSerializer -Property @{ MaxJsonLength = 200MB }
-    $conf = $json.DeserializeObject([IO.File]::ReadAllText("$env:USERPROFILE\.claude.json"))
+    $json.DeserializeObject([IO.File]::ReadAllText("$env:USERPROFILE\.claude.json"))
+}
+$account = $null
+try {
+    $conf = Read-ClaudeFile
     if ($conf['oauthAccount']) { $account = $conf['oauthAccount']['displayName'] }
-    $trusted = @($conf['projects'].Keys | Where-Object { $conf['projects'][$_]['hasTrustDialogAccepted'] } | ForEach-Object { $_ -replace '/', '\' } | Where-Object { Test-Path $_ })
 } catch { }
 if (-not $Name) { $Name = $account }
 if (-not $Name) { $Name = $env:USERNAME }
 $Name = ($Name.Trim() -split '\s+')[0]
-$folder = @($env:USERPROFILE, (Get-Location).Path) + $trusted | Where-Object { $_ -in $trusted } | Select-Object -First 1
-if (-not $folder) { $folder = $env:USERPROFILE }
+# Claude windows open in their own folder. Not the user folder itself: Claude Code never
+# saves "I trust this folder" for that one, so it would ask, and stop Jarvis, every time.
+$folder = Join-Path $env:USERPROFILE 'Claude'
+
+# A brand-new Claude Code asks a few things the first time (colors, "do you trust this
+# folder"). Jarvis cannot answer those, so they have to be out of the way before a call.
+function Test-Welcomed {
+    try {
+        $c = Read-ClaudeFile
+        $ok = $c['projects'].Keys | Where-Object { ($_ -replace '/', '\') -eq $folder -and $c['projects'][$_]['hasTrustDialogAccepted'] }
+        [bool]($c['hasCompletedOnboarding'] -and ($ok -or $ownIcon))   # their own older icon: its folder is their choice
+    } catch { $false }
+}
 
 $wv = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 $hasView = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$wv", "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$wv" |
@@ -100,9 +143,12 @@ Write-Host 'OK - Jarvis starts by itself at sign-in'
 
 New-Item -ItemType Directory -Force $DesktopDir | Out-Null
 $icon = Join-Path $DesktopDir "$IconName.lnk"
+$ownIcon = $false
 if (Test-Path $icon) {
+    $ownIcon = $shell.CreateShortcut($icon).WorkingDirectory -ne $folder
     Write-Host "OK - the `"$IconName`" desktop icon is already there; left as it is"
 } else {
+    New-Item -ItemType Directory -Force $folder | Out-Null
     $flag = if ($SkipPermissions) { ' --dangerously-skip-permissions' } else { '' }
     $l = $shell.CreateShortcut($icon)
     $l.TargetPath = "$env:SystemRoot\System32\cmd.exe"
@@ -207,4 +253,16 @@ for ($i = 0; $i -lt 10; $i++) {
     Start-Sleep -Milliseconds 500
 }
 Write-Host 'OK - Jarvis is running: a small grey ball in the system tray (look behind the ^ arrow if it is not in view)'
+
+# 7. First time on this PC: open Claude once so its welcome questions get answered
+if (-not (Test-Welcomed)) {
+    Write-Host ''
+    Write-Host 'LAST STEP - a Claude window is opening. Answer its first questions (Enter accepts the suggested answer), and leave it open.'
+    explorer.exe $icon
+    for ($i = 0; $i -lt 300 -and -not (Test-Welcomed); $i++) { Start-Sleep 1 }
+    if (Test-Welcomed) { Write-Host 'OK - Claude is ready' }
+    else { Write-Host 'CHECK - Claude is still waiting for an answer in its window. Jarvis can start calls once that is done.' }
+}
+Write-Host ''
+Write-Host 'READY - click the grey ball and say "Hello Jarvis".'
 exit 0

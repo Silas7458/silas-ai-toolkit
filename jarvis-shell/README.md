@@ -5,7 +5,8 @@ own `/voice call`, by voice or by click. Claude Code does the real work; this is
 the hands-free switch and the face.
 
 ## Put it on another PC
-Follow [SETUP.md](./SETUP.md): paste one message into Claude Code there. It uses a
+Follow [SETUP.md](./SETUP.md): one line in PowerShell on a new PC (it installs Claude Code
+too), or one message pasted into Claude Code if it is already there. It uses a
 ready-made package, so nothing has to be built.
 
 ## Using it
