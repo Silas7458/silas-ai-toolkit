@@ -32,7 +32,7 @@ not include Claude Code.
 - Claude Code signed in with a Claude account, not an API key.
 - A microphone.
 
-Rust, Node and Visual Studio are not needed. They are only for changing the code.
+Rust and Visual Studio are not needed. They are only for changing the code.
 
 ## Steps for Claude
 Do these without asking questions. The person's part is one Yes click and the first
@@ -40,9 +40,10 @@ Do these without asking questions. The person's part is one Yes click and the fi
 
 1. **Say in two or three lines what will change** (the list is below), including that
    bypass permissions will be on, so Claude acts without asking first, and that Windows
-   will show one prompt about the taskbar, where they should choose **Yes**.
-2. **Download the setup, read it, and run it.** Allow it 5 minutes; it normally takes
-   well under one.
+   will show a prompt about the taskbar, and one for Node.js if it is missing, where they
+   should choose **Yes**.
+2. **Download the setup, read it, and run it.** Allow it 10 minutes when Git, Node.js
+   and the Claude app have to be installed; without them it takes under one.
    ```powershell
    $s = "$env:TEMP\jarvis-setup.ps1"
    Invoke-WebRequest https://raw.githubusercontent.com/Silas7458/silas-ai-toolkit/main/jarvis-shell/setup.ps1 -OutFile $s -UseBasicParsing
@@ -59,7 +60,7 @@ Do these without asking questions. The person's part is one Yes click and the fi
    | The reason says | Do this |
    |---|---|
    | Unknown command | Run `claude update`, then have them close and reopen Claude Code and say "Hey Jarvis" again. |
-   | Unknown mode "call" | On a current version this means Anthropic has not switched terminal voice calls on for their account yet; it is being done account by account, and nothing on the PC changes it ([reports](https://github.com/anthropics/claude-code/issues/118885)). Jarvis will work as is once it is on. Until then: the **Talk to Claude** button in the Claude desktop app or at claude.ai/code, or hold the space bar in the terminal to dictate. |
+   | Unknown mode "call" | Terminal calls are switched on by Anthropic account by account, and nothing on the PC changes that ([reports](https://github.com/anthropics/claude-code/issues/118885)). Jarvis handles it: it opens the Claude desktop app and makes the call there. The first time, they sign in to the app and answer its questions. If the app is missing, install it (`winget install Anthropic.Claude`). |
    | Something about signing in or the account | Have them run `/login` with their Claude account, then try again. |
    | Something about the microphone | Fix the Windows microphone setting or the default input, then try again. |
    | "is waiting on something in its window" | A question is open in Claude Code. Have them answer it, then try again. |
@@ -75,12 +76,16 @@ It is finished when "Hey Jarvis" has opened a real call, not when the script end
 - **Bypass permissions is turned on** (`~/.claude/settings.json` and the icon): Claude runs
   commands and changes or deletes files without asking first. Claude Code shows its own
   warning once, which the person accepts. Use `-AskFirst` to leave this out.
-- In the same file, only if not set already: full-screen display, and dictation by holding
-  the space bar. The old file is kept as `settings.json.before-jarvis`.
+- In the same file, only if not set already: full-screen display, dictation by holding the
+  space bar, and the line at the bottom with the model, context, cost, and how much of the
+  5-hour and 7-day limits is used (`claude-bar.exe`, in the Jarvis folder). The old file is kept as `settings.json.before-jarvis`.
 - The Windows setting that keeps the Jarvis tray icon in view.
 - Claude Code is installed if it is missing, and updated if it is older than 2.1.358, the
   version Jarvis was tested with. Its folder is added to the user PATH.
 - A `Claude` folder in the user folder, where the icon opens Claude.
+- Git, Node.js and the Claude desktop app, each only if missing (`-NoTools` leaves them
+  out). Windows asks for a Yes for Node.js. Jarvis itself needs none of them, except the
+  app when terminal calls are not on for the account.
 - The Microsoft WebView2 runtime, only if it is missing (Windows 11 has it).
 
 It reads the person's first name, and whether Claude's first questions are answered, from

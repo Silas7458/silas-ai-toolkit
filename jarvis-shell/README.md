@@ -19,6 +19,10 @@ ready-made package, so nothing has to be built.
 | Click the tray icon with no call on | Puts the orb away. |
 | Right-click the tray icon | Menu, including Quit. |
 
+If terminal calls are not switched on for the account (`Unknown mode: "call"`), Jarvis opens
+the Claude desktop app and makes the call there, with its Talk to Claude button
+(`overlay-app/src/desktop.rs`).
+
 Goodbye ends the **call** only. Jarvis cannot close a Claude Code window or end its
 session.
 

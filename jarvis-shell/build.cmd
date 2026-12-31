@@ -5,7 +5,7 @@ if not exist node_modules call npm install || exit /b 1
 node build.mjs || exit /b 1
 cargo build --release --manifest-path overlay-app\Cargo.toml || exit /b 1
 if not exist bin\model mkdir bin\model
-for %%f in (jarvis.exe onnxruntime.dll sherpa-onnx-c-api.dll) do copy /y overlay-app\target\release\%%f bin\ >nul || exit /b 1
+for %%f in (jarvis.exe claude-bar.exe onnxruntime.dll sherpa-onnx-c-api.dll) do copy /y overlay-app\target\release\%%f bin\ >nul || exit /b 1
 if exist bin\model\encoder.onnx goto done
 set M=sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01
 curl -L -o "%TEMP%\%M%.tar.bz2" https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/%M%.tar.bz2 || exit /b 1

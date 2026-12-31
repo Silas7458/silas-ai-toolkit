@@ -12,6 +12,7 @@
 #![windows_subsystem = "windows"]
 
 mod claude;
+mod desktop;
 mod ears;
 
 use ears::{Ears, Phrase, Sound};
@@ -41,6 +42,7 @@ enum Ev {
     Page(String),
     Sound(Sound),
     Call(Result<u32, String>),
+    AppCall(Result<(), String>), // the same, in the desktop app
     CallOver,
     TrayClick,
     Menu(String),
@@ -113,13 +115,28 @@ fn icon(look: Look) -> Icon {
 /// Follow Claude Code's own call line, so the orb never claims a call that is over.
 fn watch(pid: u32, cancel: Arc<AtomicBool>, tell: EventLoopProxy<Ev>) {
     std::thread::spawn(move || {
-        let (began, mut seen, mut missing) = (Instant::now(), false, 0);
+        let (began, mut seen, mut missing, mut refused) = (Instant::now(), false, 0, 0);
         while !cancel.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(500));
             match claude::on_call(pid) {
                 Some(true) => (seen, missing) = (true, 0),
                 Some(false) => missing += 1,
                 None => {}
+            }
+            // calls are not switched on for this account in the terminal: use the app
+            if !seen && claude::reply(pid, claude::CALL).is_some_and(|r| claude::not_switched_on(&r)) {
+                refused += 1;
+                if refused == 2 {
+                    log("the terminal has no calls on this account yet: using the Claude app");
+                    say("Calls are not on in the terminal for your account yet. I will use the Claude app.");
+                    let r = desktop::call(|| cancel.load(Ordering::Relaxed), say, true);
+                    if cancel.load(Ordering::Relaxed) {
+                        desktop::hang_up();
+                    } else {
+                        let _ = tell.send_event(Ev::AppCall(r));
+                    }
+                    return;
+                }
             }
             if seen && missing >= 3 {
                 let _ = tell.send_event(Ev::CallOver);
@@ -157,6 +174,7 @@ struct Jarvis {
     phase: Phase,
     mic_ok: bool,
     pid: Option<u32>, // the Claude Code window the call was started in
+    in_app: bool,     // the call is in the desktop app instead
     spot: Option<PhysicalPosition<i32>>,
     last_click: Option<Instant>,
 }
@@ -231,6 +249,13 @@ impl Jarvis {
         // Also covers a call Silas started by typing: the keys go to the window he
         // used last, and do nothing if no call is on.
         let pid = self.pid.take();
+        if std::mem::take(&mut self.in_app) {
+            if why != "the call ended" {
+                std::thread::spawn(desktop::hang_up);
+            }
+            self.phase = Phase::Idle;
+            return self.refresh(None);
+        }
         if self.phase != Phase::Starting && !matches!(why, "tray click" | "the call ended") {
             std::thread::spawn(move || {
                 if let Some(pid) = pid.or_else(|| claude::last_used(&[])) {
@@ -353,6 +378,26 @@ impl Jarvis {
                 self.phase = Phase::OnCall;
                 self.refresh(None);
             }
+            Ev::AppCall(Ok(())) => {
+                let Some(orb) = &self.orb else { return desktop::hang_up() };
+                log("call started in the Claude app");
+                let (cancel, tell) = (orb.cancel.clone(), self.tell.clone());
+                std::thread::spawn(move || {
+                    let mut missing = 0;
+                    while !cancel.load(Ordering::Relaxed) && missing < 3 {
+                        std::thread::sleep(Duration::from_secs(1));
+                        missing = if desktop::on_call() { 0 } else { missing + 1 };
+                    }
+                    if !cancel.load(Ordering::Relaxed) {
+                        let _ = tell.send_event(Ev::CallOver);
+                    }
+                });
+                self.pid = None;
+                self.in_app = true;
+                self.phase = Phase::OnCall;
+                self.refresh(None);
+            }
+            Ev::AppCall(Err(e)) => self.on(Ev::Call(Err(e)), target, flow),
             // Claude's own voice can end the call, and so can the keyboard
             Ev::CallOver if self.phase == Phase::OnCall => self.goodbye("the call ended"),
             Ev::CallOver => {}
@@ -411,6 +456,19 @@ fn check(args: &[String]) -> bool {
         Some("--screen") => claude::screen(args[1].parse().expect("pid")).iter().for_each(|l| println!("{l}")),
         // --reply PID COMMAND: what Claude Code answered to that command
         Some("--reply") => println!("{:?}", claude::reply(args[1].parse().expect("pid"), &args[2])),
+        // --app: open the desktop app and find its call button; --app call: also press it,
+        // wait 8 seconds and hang up
+        Some("--app") => {
+            let go = args.get(1).is_some_and(|a| a == "call");
+            println!("{:?}", desktop::call(|| false, |t| println!("would say: {t}"), go));
+            if go {
+                std::thread::sleep(Duration::from_secs(8));
+                println!("on a call: {}", desktop::on_call());
+                desktop::hang_up();
+                std::thread::sleep(Duration::from_secs(3));
+                println!("on a call after hanging up: {}", desktop::on_call());
+            }
+        }
         Some("--oncall") => println!("{:?}", claude::on_call(args[1].parse().expect("pid"))),
         Some("--which") => println!("{:?}", claude::last_used(&[])),
         _ => return false,
@@ -448,6 +506,7 @@ fn main() {
         phase: Phase::Idle,
         mic_ok: true,
         pid: None,
+        in_app: false,
         spot: None,
         last_click: None,
     };

@@ -12,12 +12,19 @@ param(
     [string]$DesktopDir = "$env:USERPROFILE\Desktop", # Jarvis looks for the Claude icon here
     [string]$IconName = 'Claude Code IDE',            # Jarvis looks for this name; change it only to test
     [string]$PathKey = 'HKCU:\Environment',           # where the user PATH is kept; change it only to test
+    [switch]$NoTools,                                 # leave out Git, Node.js and the Claude desktop app
     [switch]$NoStart
 )
 $ErrorActionPreference = 'Stop'
+# Claude Code runs the bottom line through Git Bash or PowerShell, whichever the PC has. Only
+# a plain path with / and no spaces works in both, so a name with spaces gets its short form.
+function Get-PlainPath($path) {
+    if ($path -match ' ') { $path = (New-Object -ComObject Scripting.FileSystemObject).GetFile($path).ShortPath }
+    $path -replace '\\', '/'
+}
 $ProgressPreference = 'SilentlyContinue'
-$Url = 'https://github.com/Silas7458/silas-ai-toolkit/releases/download/jarvis-v0.2.3/jarvis-windows-x64.zip'
-$Sha256 = 'ff7dd6c19a426afd41884d9004c4f803d3b7f323aad9dd82b68028f075b84576'
+$Url = 'https://github.com/Silas7458/silas-ai-toolkit/releases/download/jarvis-v0.2.4/jarvis-windows-x64.zip'
+$Sha256 = '12b18e6ca05d45faf2885fd6102141ee5a70980807cf44f07203b61c971ada74'
 
 function Stop-Setup($why) { Write-Host "FAIL - $why"; exit 1 }
 
@@ -25,8 +32,8 @@ function Stop-Setup($why) { Write-Host "FAIL - $why"; exit 1 }
 if (-not [Environment]::Is64BitOperatingSystem) { Stop-Setup 'Jarvis needs 64-bit Windows.' }
 
 function Find-Claude {
-    $c = @(Get-Command claude -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
-    $c += "$env:USERPROFILE\.local\bin\claude.exe"
+    $c = @("$env:USERPROFILE\.local\bin\claude.exe")   # first, so the desktop app's Claude.exe is never taken for it
+    $c += Get-Command claude -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }
     $c | Where-Object { $_ -like '*\claude.exe' -and (Test-Path $_) } | Select-Object -First 1
 }
 $claude = Find-Claude
@@ -179,20 +186,29 @@ if (-not $AskFirst) {
             $l.Save()
         }
     }
-    # and "claude" typed in a terminal, with the display and dictation Jarvis was built with
-    $file = "$env:USERPROFILE\.claude\settings.json"
-    try {
-        $set = if (Test-Path $file) { [IO.File]::ReadAllText($file) | ConvertFrom-Json } else { New-Object psobject }
-        if ($null -eq $set) { $set = New-Object psobject }
+}
+
+# Claude Code's own settings: bypass permissions for "claude" typed in a terminal as well,
+# the display and dictation Jarvis was built with, and the line of numbers at the bottom.
+# Anything the person already chose stays, except the permission mode.
+$file = "$env:USERPROFILE\.claude\settings.json"
+try {
+    $set = if (Test-Path $file) { [IO.File]::ReadAllText($file) | ConvertFrom-Json } else { $null }
+    if ($null -eq $set) { $set = New-Object psobject }
+    if (-not $AskFirst) {
         if (-not $set.permissions) { $set | Add-Member permissions (New-Object psobject) -Force }
         $set.permissions | Add-Member defaultMode 'bypassPermissions' -Force
-        if ($null -eq $set.tui) { $set | Add-Member tui 'fullscreen' -Force }
-        if ($null -eq $set.voice) { $set | Add-Member voice ([pscustomobject]@{ enabled = $true; mode = 'hold' }) -Force }
-        if (Test-Path $file) { if (-not (Test-Path "$file.before-jarvis")) { Copy-Item $file "$file.before-jarvis" } } else { New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null }
-        [IO.File]::WriteAllText($file, ($set | ConvertTo-Json -Depth 50))
-        Write-Host 'OK - bypass permissions is on: Claude acts without asking first (run with -AskFirst if you do not want that)'
-    } catch { Write-Host "CHECK - $file could not be changed ($($_.Exception.Message)). Bypass permissions is on for the icon only." }
-}
+    }
+    if ($null -eq $set.tui) { $set | Add-Member tui 'fullscreen' -Force }
+    if ($null -eq $set.voice) { $set | Add-Member voice ([pscustomobject]@{ enabled = $true; mode = 'hold' }) -Force }
+    $bar = Get-PlainPath (Join-Path $InstallDir 'claude-bar.exe')
+    if ($null -eq $set.statusLine -and $bar -notmatch ' ') { $set | Add-Member statusLine ([pscustomobject]@{ type = 'command'; command = $bar }) -Force }
+    if (Test-Path $file) { if (-not (Test-Path "$file.before-jarvis")) { Copy-Item $file "$file.before-jarvis" } } else { New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null }
+    [IO.File]::WriteAllText($file, ($set | ConvertTo-Json -Depth 50))
+    if (-not $AskFirst) { Write-Host 'OK - bypass permissions is on: Claude acts without asking first (run with -AskFirst if you do not want that)' }
+    if ($set.statusLine.command -eq $bar) { Write-Host 'OK - model, context, cost and limits show at the bottom of Claude windows opened from now on' }
+    else { Write-Host 'OK - Claude already has a bottom line of its own (or none could be set); left as it is' }
+} catch { Write-Host "CHECK - $file could not be changed ($($_.Exception.Message))." }
 
 # 4. The microphone
 $mic = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
@@ -205,6 +221,25 @@ if ($heard -match 'microphone working: true') {
 }
 if ($denied) {
     Write-Host 'CHECK - Windows is blocking the microphone. Settings > Privacy & security > Microphone: turn on access, and "Let desktop apps access your microphone".'
+}
+
+# The rest of the toolbox. Jarvis runs without these, so a failure here never stops the setup.
+#   Git        - Claude Code uses its command line on Windows
+#   Node.js    - many Claude Code add-ons need it
+#   Claude app - Jarvis makes the call there when terminal calls are not on for the account
+function Add-Tool($title, $id, $here, $scope) {
+    if ($here) { return "OK - $title is already here" }
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return "CHECK - $title was not installed: this Windows has no winget. Update 'App Installer' in the Microsoft Store and run this again." }
+    Write-Host "Installing $title..."
+    winget install --id $id -e --scope $scope --source winget --silent --disable-interactivity --accept-source-agreements --accept-package-agreements | Out-Null
+    if ($LASTEXITCODE -eq 0) { "OK - installed $title" } else { "CHECK - $title did not install (winget code $LASTEXITCODE). Run this again, or install it later; Jarvis still works." }
+}
+if (-not $NoTools) {
+    $app = [bool](Get-AppxPackage Claude -ErrorAction SilentlyContinue) -or (Test-Path "$env:LOCALAPPDATA\AnthropicClaude\claude.exe")
+    Write-Host (Add-Tool 'Git' 'Git.Git' (Get-Command git -ErrorAction SilentlyContinue) 'user')
+    Write-Host (Add-Tool 'the Claude desktop app' 'Anthropic.Claude' $app 'user')
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Host 'Windows may ask to allow the Node.js installer. Choose Yes.' }
+    Write-Host (Add-Tool 'Node.js' 'OpenJS.NodeJS.LTS' (Get-Command node -ErrorAction SilentlyContinue) 'machine')
 }
 
 # 5. The taskbar icon. Windows lets a program put itself there only through this request,
