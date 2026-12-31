@@ -36,9 +36,17 @@ Do these without asking questions. The person's part is one Yes click and the fi
    any CHECK or FAIL yourself if you can; each says what to do. It is safe to run again.
 3. **Tell them it is ready:** click the grey ball in the system tray, then say "Hey
    Jarvis" or "Hello Jarvis". "Goodbye Jarvis" ends the call.
-4. **If the call does not open,** read `jarvis.log` (below). If it says the call did not
-   open, have them type `/voice call` themselves. If Claude Code does not know that
-   command, their account does not have voice calls yet, and Jarvis has to wait for it.
+4. **Only if a call does not open.** Expect it to work; do not check for this beforehand or
+   warn about it. Jarvis says the reason out loud and writes it in `jarvis.log` (below) on
+   the "call NOT started" line. Read that line and fix it yourself:
+
+   | The reason says | Do this |
+   |---|---|
+   | Unknown command, or unknown mode "call" | Run `claude update`, then have them close and reopen Claude Code and say "Hey Jarvis" again. If it says the same on the newest version, their account does not have voice calls yet. Tell them that; Jarvis will work as is once it does. |
+   | Something about signing in or the account | Have them run `/login` with their Claude account, then try again. |
+   | Something about the microphone | Fix the Windows microphone setting or the default input, then try again. |
+   | "is waiting on something in its window" | A question is open in Claude Code. Have them answer it, then try again. |
+   | No reason given | Have them try once more, then type `/voice call` themselves and tell you what it says. |
 
 It is finished when "Hey Jarvis" has opened a real call, not when the script ends.
 

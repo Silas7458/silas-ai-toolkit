@@ -114,6 +114,37 @@ pub fn call_in(lines: &[String]) -> Option<bool> {
     Some(lines[below..].iter().any(|l| l.contains("Call \u{b7}")))
 }
 
+/// What Claude Code answered to `cmd`, to explain a call that did not open. Looks only
+/// at the answer under that very command, or at "Unknown command" for it.
+pub fn reply_in(lines: &[String], cmd: &str) -> Option<String> {
+    let is_rule = |s: &str| s.trim_start().starts_with(RULE);
+    let word = cmd.split(' ').next().unwrap_or(cmd);
+    let at = (0..lines.len()).rev().find(|&i| {
+        let l = lines[i].trim();
+        let echo = l.strip_prefix(PROMPT).is_some_and(|r| r.replace('\u{a0}', " ").trim() == cmd);
+        (echo && !(i > 0 && is_rule(&lines[i - 1]))) || (l.contains("Unknown command:") && l.contains(word))
+    })?;
+    let clean = |s: &str| s.chars().filter(char::is_ascii).collect::<String>().trim().to_string();
+    let mut said = String::new();
+    if lines[at].contains("Unknown command:") {
+        said = clean(&lines[at]);
+    } else {
+        for (n, l) in lines[at + 1..].iter().enumerate() {
+            let starts = l.trim_start().starts_with('\u{23bf}');
+            if is_rule(l) || l.trim().is_empty() || (n == 0) != starts {
+                break;
+            }
+            said = format!("{said} {}", clean(l));
+        }
+    }
+    let said: String = said.trim().chars().take(200).collect();
+    (!said.is_empty()).then_some(said)
+}
+
+pub fn reply(pid: u32, cmd: &str) -> Option<String> {
+    reply_in(&screen(pid), cmd)
+}
+
 pub fn on_call(pid: u32) -> Option<bool> {
     call_in(&screen(pid))
 }
@@ -309,7 +340,7 @@ pub fn hang_up(pid: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{call_in, prompt_in};
+    use super::{call_in, prompt_in, reply_in};
     fn s(l: &[&str]) -> Vec<String> {
         l.iter().map(|x| x.replace("---", "\u{2500}\u{2500}\u{2500}\u{2500}").replace('>', "\u{276f}")).collect()
     }
@@ -332,6 +363,18 @@ mod tests {
     fn the_command_list_is_not_the_prompt() {
         let l = ["hi", "---", "> /voice call", "---", "  > /voice call   Start a call", "    /voice   Dictate"];
         assert_eq!(prompt_in(&s(&l)).as_deref(), Some("/voice call"));
+    }
+    #[test]
+    fn reads_why_a_call_did_not_open() {
+        let e = "  \u{23bf}  ";
+        let r = |l: &[&str]| reply_in(&s(l), "/voice call");
+        let no = format!("{e}Unknown mode: \"call\". Use hold, tap,");
+        assert_eq!(r(&["> /voice call", &no, "     or off.", "---", ">", "---"]).as_deref(), Some("Unknown mode: \"call\". Use hold, tap, or off."));
+        assert_eq!(r(&["\u{2237} Unknown command: /voice.", "---", ">", "---"]).as_deref(), Some("Unknown command: /voice."));
+        // never anything else that is on the screen
+        assert_eq!(r(&["> something private", &format!("{e}private"), "---", ">", "---"]), None);
+        assert_eq!(r(&["---", "> /voice call", "---", " Opus"]), None);
+        assert_eq!(r(&["> /voice call", "private text", "---", ">", "---"]), None);
     }
     #[test]
     fn knows_when_a_call_is_on() {

@@ -126,7 +126,10 @@ fn watch(pid: u32, cancel: Arc<AtomicBool>, tell: EventLoopProxy<Ev>) {
                 return;
             }
             if !seen && began.elapsed() > Duration::from_secs(12) {
-                let _ = tell.send_event(Ev::Call(Err("the call did not open".into())));
+                let _ = tell.send_event(Ev::Call(Err(match claude::reply(pid, claude::CALL) {
+                    Some(why) => format!("the call did not open. Claude Code says: {why}"),
+                    None => "the call did not open".into(),
+                })));
                 return;
             }
         }
@@ -406,6 +409,8 @@ fn check(args: &[String]) -> bool {
         }
         Some("--keys") => claude::text(args[1].parse().expect("pid"), &args[2]),
         Some("--screen") => claude::screen(args[1].parse().expect("pid")).iter().for_each(|l| println!("{l}")),
+        // --reply PID COMMAND: what Claude Code answered to that command
+        Some("--reply") => println!("{:?}", claude::reply(args[1].parse().expect("pid"), &args[2])),
         Some("--oncall") => println!("{:?}", claude::on_call(args[1].parse().expect("pid"))),
         Some("--which") => println!("{:?}", claude::last_used(&[])),
         _ => return false,
