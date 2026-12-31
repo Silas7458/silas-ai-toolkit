@@ -1,14 +1,15 @@
 # Install Jarvis on this PC from the ready-made package. No admin rights, no Rust,
 # no Node. Safe to run again. SETUP.md explains the steps. ASCII only.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1 -Name "Sam"
+#   powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1
 param(
-    [Parameter(Mandatory = $true)][string]$Name,      # what Jarvis calls you
+    [string]$Name,                                    # what Jarvis calls you; default: first name on the Claude account
     [switch]$SkipPermissions,                         # new Claude windows never ask before acting
     [string]$InstallDir = "$env:LOCALAPPDATA\Programs\Jarvis",
     [string]$Package,                                 # use this zip instead of downloading
     [string]$StartupDir = [Environment]::GetFolderPath('Startup'),
     [string]$DesktopDir = "$env:USERPROFILE\Desktop", # Jarvis looks for the Claude icon here
+    [string]$IconName = 'Claude Code IDE',            # Jarvis looks for this name; change it only to test
     [switch]$NoStart
 )
 $ErrorActionPreference = 'Stop'
@@ -27,7 +28,30 @@ $claude = $claude | Where-Object { $_ -like '*\claude.exe' -and (Test-Path $_) }
 if (-not $claude) {
     Stop-Setup 'claude.exe was not found. Install the native Claude Code (irm https://claude.ai/install.ps1 | iex), then run this again.'
 }
-Write-Host "OK - Claude Code $(& $claude --version) at $claude (Jarvis was tested with 2.1.358)"
+$tested = [version]'2.1.358'
+$have = { [version]([regex]::Match((& $claude --version), '\d+\.\d+\.\d+').Value) }
+if ((& $have) -lt $tested) {
+    Write-Host 'Updating Claude Code...'
+    & $claude update | Out-Host
+    Write-Host 'CHECK - Claude Code was updated. Windows that were already open keep the old version until they are closed and reopened.'
+}
+Write-Host "OK - Claude Code $(& $have) at $claude (Jarvis was tested with $tested)"
+
+# From Claude Code's own file on this PC: the first name, and which folders are already
+# trusted (so a window Jarvis opens does not stop at the "trust this folder" question)
+$account = $null; $trusted = @()
+try {
+    Add-Type -AssemblyName System.Web.Extensions
+    $json = New-Object Web.Script.Serialization.JavaScriptSerializer -Property @{ MaxJsonLength = 200MB }
+    $conf = $json.DeserializeObject([IO.File]::ReadAllText("$env:USERPROFILE\.claude.json"))
+    if ($conf['oauthAccount']) { $account = $conf['oauthAccount']['displayName'] }
+    $trusted = @($conf['projects'].Keys | Where-Object { $conf['projects'][$_]['hasTrustDialogAccepted'] } | ForEach-Object { $_ -replace '/', '\' } | Where-Object { Test-Path $_ })
+} catch { }
+if (-not $Name) { $Name = $account }
+if (-not $Name) { $Name = $env:USERNAME }
+$Name = ($Name.Trim() -split '\s+')[0]
+$folder = @($env:USERPROFILE, (Get-Location).Path) + $trusted | Where-Object { $_ -in $trusted } | Select-Object -First 1
+if (-not $folder) { $folder = $env:USERPROFILE }
 
 $wv = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 $hasView = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$wv", "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$wv" |
@@ -62,10 +86,10 @@ try {
 } finally {
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }
-[IO.File]::WriteAllText((Join-Path $InstallDir 'name.txt'), $Name.Trim())
-Write-Host "OK - installed in $InstallDir"
+[IO.File]::WriteAllText((Join-Path $InstallDir 'name.txt'), $Name)
+Write-Host "OK - installed in $InstallDir; Jarvis will say `"Hey $Name.`""
 
-# 3. The two shortcuts
+# 3. The shortcuts
 $shell = New-Object -ComObject WScript.Shell
 $auto = Join-Path $StartupDir 'Jarvis.lnk'
 $l = $shell.CreateShortcut($auto)
@@ -75,18 +99,18 @@ $l.Save()
 Write-Host 'OK - Jarvis starts by itself at sign-in'
 
 New-Item -ItemType Directory -Force $DesktopDir | Out-Null
-$icon = Join-Path $DesktopDir 'Claude Code IDE.lnk'
+$icon = Join-Path $DesktopDir "$IconName.lnk"
 if (Test-Path $icon) {
-    Write-Host 'OK - the "Claude Code IDE" desktop icon is already there; left as it is'
+    Write-Host "OK - the `"$IconName`" desktop icon is already there; left as it is"
 } else {
     $flag = if ($SkipPermissions) { ' --dangerously-skip-permissions' } else { '' }
     $l = $shell.CreateShortcut($icon)
     $l.TargetPath = "$env:SystemRoot\System32\cmd.exe"
     $l.Arguments = "/k `"`"$claude`"$flag`""
-    $l.WorkingDirectory = $env:USERPROFILE
+    $l.WorkingDirectory = $folder
     $l.IconLocation = "$claude,0"
     $l.Save()
-    Write-Host 'OK - made the "Claude Code IDE" desktop icon (Jarvis opens it when no Claude window is open)'
+    Write-Host "OK - made the `"$IconName`" desktop icon (Jarvis opens it when no Claude window is open)"
 }
 
 # 4. The microphone
@@ -102,7 +126,70 @@ if ($denied) {
     Write-Host 'CHECK - Windows is blocking the microphone. Settings > Privacy & security > Microphone: turn on access, and "Let desktop apps access your microphone".'
 }
 
-# 5. Start it, the same way Windows will at sign-in
+# 5. The taskbar icon. Windows lets a program put itself there only through this request,
+# which shows a prompt the person answers. It needs a Start menu entry with a matching id.
+function Add-TaskbarPin {
+    $bar = "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+    if (Test-Path "$bar\$IconName*.lnk") { return "OK - `"$IconName`" is already on the taskbar" }
+    Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class AppId {
+ [StructLayout(LayoutKind.Sequential, Pack=4)] public struct Key { public Guid fmt; public uint pid; }
+ [StructLayout(LayoutKind.Sequential)] public struct Val { public ushort vt, a, b, c; public IntPtr p, q; }
+ [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+ public interface IStore { void GetCount(out uint n); void GetAt(uint i, out Key k); void GetValue(ref Key k, out Val v); void SetValue(ref Key k, ref Val v); void Commit(); }
+ [DllImport("shell32.dll", CharSet=CharSet.Unicode, PreserveSig=false)] static extern void SHGetPropertyStoreFromParsingName(string path, IntPtr bc, int flags, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IStore s);
+ [DllImport("shell32.dll", CharSet=CharSet.Unicode, PreserveSig=false)] public static extern void SetCurrentProcessExplicitAppUserModelID(string id);
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ public static void Tag(string lnk, string id) {
+  Guid iid = typeof(IStore).GUID; IStore s; SHGetPropertyStoreFromParsingName(lnk, IntPtr.Zero, 2, ref iid, out s);
+  Key k = new Key(); k.fmt = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"); k.pid = 5;
+  Val v = new Val(); v.vt = 31; v.p = Marshal.StringToCoTaskMemUni(id);
+  s.SetValue(ref k, ref v); s.Commit(); Marshal.FreeCoTaskMem(v.p); Marshal.ReleaseComObject(s);
+ }
+}
+'@
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.Runtime.WindowsRuntime
+    [void][Windows.UI.Shell.TaskbarManager, Windows.UI.Shell, ContentType = WindowsRuntime]
+    [void][Windows.Foundation.IAsyncOperation`1, Windows.Foundation, ContentType = WindowsRuntime]
+    $id = 'Jarvis.' + ($IconName -replace '\W')
+    $entry = Join-Path ([Environment]::GetFolderPath('Programs')) "$IconName.lnk"
+    Copy-Item $icon $entry -Force
+    [AppId]::Tag($entry, $id)
+    [AppId]::SetCurrentProcessExplicitAppUserModelID($id)
+    $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0].MakeGenericMethod([bool])
+    $form = New-Object Windows.Forms.Form -Property @{ Text = 'Jarvis setup'; Width = 470; Height = 140; StartPosition = 'CenterScreen'; TopMost = $true; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false }
+    $form.Controls.Add((New-Object Windows.Forms.Label -Property @{ Text = "Windows is about to ask to pin `"$IconName`" to the taskbar. Choose Yes.`n`n(If nothing appears, click this window.)"; Dock = 'Fill'; TextAlign = 'MiddleCenter' }))
+    $script:ask = $null
+    $script:said = "CHECK - no answer about the taskbar. Run this again, or drag the `"$IconName`" desktop icon onto the taskbar."
+    $since = Get-Date
+    $timer = New-Object Windows.Forms.Timer -Property @{ Interval = 400 }
+    $timer.Add_Tick({
+        try {
+            if ($script:ask -and $script:ask.IsCompleted) {
+                if ($script:ask.IsFaulted) {
+                    $script:ask = $null; $timer.Interval = 5000   # Windows often refuses the first request; ask again
+                } else {
+                    $script:said = if ($script:ask.Result) { "OK - `"$IconName`" is on the taskbar" } else { 'OK - left off the taskbar, as chosen' }
+                    $form.Close()
+                }
+            } elseif (((Get-Date) - $since).TotalSeconds -gt 90) {
+                $form.Close()
+            } elseif (-not $script:ask) {
+                [void][AppId]::SetForegroundWindow($form.Handle); $form.Activate()
+                $bars = [Windows.UI.Shell.TaskbarManager]::GetDefault()
+                if ($bars.IsPinningAllowed) { $script:ask = $asTask.Invoke($null, @($bars.RequestPinCurrentAppAsync())) }
+            }
+        } catch { $script:said = "CHECK - the taskbar icon was not added ($($_.Exception.Message)). Drag the `"$IconName`" desktop icon onto the taskbar."; $form.Close() }
+    })
+    $form.Add_Shown({ $timer.Start() })
+    [void]$form.ShowDialog()
+    $timer.Dispose()
+    $script:said
+}
+try { Write-Host (Add-TaskbarPin) } catch { Write-Host "CHECK - the taskbar icon was not added ($($_.Exception.Message)). Drag the `"$IconName`" desktop icon onto the taskbar." }
+
+# 6. Start it, the same way Windows will at sign-in
 if ($NoStart) { Write-Host 'Done (not started).'; exit 0 }
 explorer.exe $auto
 $running = $false

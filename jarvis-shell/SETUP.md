@@ -6,69 +6,72 @@ Jarvis is a tray icon and an orb. Say "Hey Jarvis" and it runs `/voice call` in
 Claude Code; say "Goodbye Jarvis" and it hangs up. README.md has the full details.
 
 ## Paste this into Claude Code
-> Set up Jarvis on this computer. The instructions are at
+> Set up Jarvis on this computer by following
 > https://github.com/Silas7458/silas-ai-toolkit/blob/main/jarvis-shell/SETUP.md -
-> read them and setup.ps1 beside them, tell me what they will change, then do it.
+> do all of it yourself and only stop if something fails.
 
 ## What it needs
 - 64-bit Windows 11 (built and tested there; Windows 10 is untested).
 - Claude Code, native install, so that `claude.exe` exists:
-  `irm https://claude.ai/install.ps1 | iex` in PowerShell. Tested with 2.1.358.
+  `irm https://claude.ai/install.ps1 | iex` in PowerShell.
 - Claude Code signed in with a Claude account, not an API key.
 - A microphone.
 
 Rust, Node and Visual Studio are not needed. They are only for changing the code.
 
-## Steps
-1. **Check that calls work without Jarvis.** Have the person type `/voice call` in
-   Claude Code (you cannot run it for them), say hello, then press Ctrl+X and H to
-   hang up. If the command is not there, run `claude update`, reopen Claude Code and
-   try again. If it is still missing, their account does not have it yet, and Jarvis
-   cannot start a call until it does. Say so and stop here.
-2. **Ask two questions.**
-   - What should Jarvis call you?
-   - Should Claude windows that Jarvis opens ask before running commands (the normal
-     way, recommended), or never ask? "Never ask" adds
-     `--dangerously-skip-permissions`: Claude can then change or delete files without
-     checking first. Use it only if they choose it.
-3. **Download and run the setup** in PowerShell. Add `-SkipPermissions` only if they
-   chose "never ask".
+## Steps for Claude
+Do these without asking questions. The person's part is one Yes click and the first
+"Hey Jarvis".
+
+1. **Say in two or three lines what will change** (the list is below), and that Windows
+   will show one prompt about the taskbar, where they should choose **Yes**.
+2. **Download the setup, read it, and run it.** Allow it 5 minutes; it normally takes
+   well under one.
    ```powershell
    $s = "$env:TEMP\jarvis-setup.ps1"
    Invoke-WebRequest https://raw.githubusercontent.com/Silas7458/silas-ai-toolkit/main/jarvis-shell/setup.ps1 -OutFile $s -UseBasicParsing
-   powershell -NoProfile -ExecutionPolicy Bypass -File $s -Name "THEIR NAME"
+   powershell -NoProfile -ExecutionPolicy Bypass -File $s
    ```
-   Every line should start with OK. Deal with any CHECK or FAIL line; each says what
-   to do. It is safe to run again.
-4. **Open the "Claude Code IDE" desktop icon once** and answer anything it asks, such
-   as whether to trust the folder. Jarvis cannot answer those questions.
-5. **Try it for real.** Click the grey ball in the system tray. The orb appears. Say
-   "Hey Jarvis": it greets them by name and a call opens. Say "Goodbye Jarvis": the
-   call ends and the orb goes away. Then close every Claude window and do it once
-   more; this time Jarvis opens Claude by itself first.
+   Run it with `powershell` as shown, not `pwsh`. Every line should start with OK. Fix
+   any CHECK or FAIL yourself if you can; each says what to do. It is safe to run again.
+3. **Tell them it is ready:** click the grey ball in the system tray, then say "Hey
+   Jarvis". "Goodbye Jarvis" ends the call.
+4. **If the call does not open,** read `jarvis.log` (below). If it says the call did not
+   open, have them type `/voice call` themselves. If Claude Code does not know that
+   command, their account does not have voice calls yet, and Jarvis has to wait for it.
 
-It is finished when step 5 works both ways, not when the setup script ends.
+It is finished when "Hey Jarvis" has opened a real call, not when the script ends.
 
 ## What it changes on the PC
 - Program files in `%LOCALAPPDATA%\Programs\Jarvis`.
 - `Jarvis.lnk` in the Startup folder, so it starts at sign-in with the microphone off.
-- A "Claude Code IDE" desktop icon, unless there is one already.
-- The Windows setting that keeps its tray icon in view.
+- A "Claude Code IDE" icon on the desktop, in the Start menu and on the taskbar. An
+  icon of that name that is already there is left alone.
+- The Windows setting that keeps the Jarvis tray icon in view.
+- Claude Code is updated if it is older than 2.1.358, the version Jarvis was tested with.
 - The Microsoft WebView2 runtime, only if it is missing (Windows 11 has it).
 
-Optional: to keep Claude on the taskbar, open the desktop icon, right-click it in the
-taskbar and pin it. Windows does not let a script do that. Jarvis does not need it.
+It reads the person's first name and the list of trusted folders from Claude Code's own
+file on the PC (`.claude.json`). Nothing is sent anywhere.
+
+## Options
+- `-Name "Sam"`: have Jarvis use another name. Later: edit `name.txt` in the folder above.
+- `-SkipPermissions`: Claude windows opened from the icon never ask before running
+  commands (`--dangerously-skip-permissions`), so Claude can change or delete files
+  without checking first. Use it only if the person asks for it. It applies when the
+  icon is made, so delete an existing "Claude Code IDE" icon first.
 
 ## If something is wrong
 - Read `%LOCALAPPDATA%\Programs\Jarvis\jarvis.log` first; it records every step.
 - Red orb: hover over the tray icon for the reason.
 - It does not hear "Hey Jarvis": run `jarvis.exe --listen 10 | Out-String` from that
   folder and speak. It prints what the microphone picks up and starts nothing.
-- To change the name, edit `name.txt` in that folder.
+- No taskbar icon: run the setup again and choose Yes, or drag the desktop icon onto the
+  taskbar. Windows allows a program to pin itself only with that Yes.
 
 ## Remove it
-Right-click the tray icon and choose Quit Jarvis. Delete the `Programs\Jarvis` folder
-and `Jarvis.lnk` from the Startup folder (`shell:startup`).
+Right-click the tray icon and choose Quit Jarvis. Delete the `Programs\Jarvis` folder,
+`Jarvis.lnk` from the Startup folder (`shell:startup`) and the "Claude Code IDE" icons.
 
 ## Build it from source instead
 Needs Node, Rust and the Visual Studio C++ build tools. Run `build.cmd`; the program
