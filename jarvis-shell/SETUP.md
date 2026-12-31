@@ -42,8 +42,8 @@ Do these without asking questions. The person's part is one Yes click and the fi
    bypass permissions will be on, so Claude acts without asking first, and that Windows
    will show a prompt about the taskbar, and one for Node.js if it is missing, where they
    should choose **Yes**.
-2. **Download the setup, read it, and run it.** Allow it 10 minutes when Git and
-   Node.js have to be installed; without them it takes under one.
+2. **Download the setup, read it, and run it.** Allow it 15 minutes when Git,
+   Node.js and Python have to be installed; without them it takes under one.
    ```powershell
    $s = "$env:TEMP\jarvis-setup.ps1"
    Invoke-WebRequest https://raw.githubusercontent.com/Silas7458/silas-ai-toolkit/main/jarvis-shell/setup.ps1 -OutFile $s -UseBasicParsing
@@ -83,8 +83,18 @@ It is finished when "Hey Jarvis" has opened a real call, not when the script end
 - Claude Code is installed if it is missing, and updated if it is older than 2.1.358, the
   version Jarvis was tested with. Its folder is added to the user PATH.
 - A `Claude` folder in the user folder, where the icon opens Claude.
-- Git and Node.js, each only if missing (`-NoTools` leaves them out). Windows asks for a
-  Yes for Node.js. Jarvis itself needs neither.
+- The core toolbox, each piece only if missing (`-NoTools` leaves it out). Jarvis works
+  without it.
+  - Git, Node.js and Python: what Claude writes and runs programs with. Windows asks for a
+    Yes for Node.js.
+  - Browser control ([Playwright CLI](https://github.com/microsoft/playwright-cli)) and its
+    skill: Claude can use websites and check its own work. Uses Chrome, or Edge without it.
+  - [Context7](https://context7.com): current instructions for the software Claude uses.
+    Claude sends it the question, not files.
+- **Every conversation is kept.** Claude Code deletes them after 30 days by default; this
+  sets `cleanupPeriodDays`. A short note in `~/.claude/CLAUDE.md` tells Claude to look things
+  up in them with `claude-chats.exe`, which only reads them, on this PC. Anything else in
+  that file is left as it is.
 - The Microsoft WebView2 runtime, only if it is missing (Windows 11 has it).
 
 It reads the person's first name, and whether Claude's first questions are answered, from
@@ -93,6 +103,17 @@ Claude Code's own file on the PC (`.claude.json`). Nothing is sent anywhere.
 ## Options
 - `-Name "Sam"`: have Jarvis use another name. Later: edit `name.txt` in the folder above.
 - `-AskFirst`: leave Claude asking before it acts. Without it, bypass permissions is on.
+
+## Builder tools (optional)
+Only for someone who wants to make apps or websites. In PowerShell, after the main setup:
+
+```powershell
+irm https://raw.githubusercontent.com/Silas7458/silas-ai-toolkit/main/jarvis-shell/builder.ps1 | iex
+```
+
+It asks before each one: GitHub (save projects online), Vercel (put websites online), a Neon
+database (apps that store information) and GSD (plans big projects in stages; adds checks
+that run before every edit). The first three need a free account, and the person signs in.
 
 ## If something is wrong
 - Read `%LOCALAPPDATA%\Programs\Jarvis\jarvis.log` first; it records every step.

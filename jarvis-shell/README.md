@@ -7,7 +7,8 @@ the hands-free switch and the face.
 ## Put it on another PC
 Follow [SETUP.md](./SETUP.md): one line in PowerShell on a new PC (it installs Claude Code
 too), or one message pasted into Claude Code if it is already there. It uses a
-ready-made package, so nothing has to be built.
+ready-made package, so nothing has to be built. The same setup gives Claude Code its core
+toolbox and keeps every conversation; `builder.ps1` adds GitHub, Vercel and more on request.
 
 ## Using it
 | Do this | What happens |

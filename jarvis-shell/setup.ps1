@@ -12,7 +12,7 @@ param(
     [string]$DesktopDir = "$env:USERPROFILE\Desktop", # Jarvis looks for the Claude icon here
     [string]$IconName = 'Claude Code IDE',            # Jarvis looks for this name; change it only to test
     [string]$PathKey = 'HKCU:\Environment',           # where the user PATH is kept; change it only to test
-    [switch]$NoTools,                                 # leave out Git and Node.js
+    [switch]$NoTools,                                 # leave out Git, Node.js, Python, browser control and Context7
     [switch]$NoStart
 )
 $ErrorActionPreference = 'Stop'
@@ -23,8 +23,8 @@ function Get-PlainPath($path) {
     $path -replace '\\', '/'
 }
 $ProgressPreference = 'SilentlyContinue'
-$Url = 'https://github.com/Silas7458/silas-ai-toolkit/releases/download/jarvis-v0.2.6/jarvis-windows-x64.zip'
-$Sha256 = '962fec315793e117c1ef513251e24de637149ff88de44437a082bb4078e70207'
+$Url = 'https://github.com/Silas7458/silas-ai-toolkit/releases/download/jarvis-v0.3.0/jarvis-windows-x64.zip'
+$Sha256 = '53c2151dc4b371c8ed3afb14bb78de12a0d3fa179b3cec2f4dd3ebb2accf9d38'
 
 function Stop-Setup($why) { Write-Host "FAIL - $why"; exit 1 }
 
@@ -201,6 +201,8 @@ try {
     }
     if ($null -eq $set.tui) { $set | Add-Member tui 'fullscreen' -Force }
     if ($null -eq $set.voice) { $set | Add-Member voice ([pscustomobject]@{ enabled = $true; mode = 'hold' }) -Force }
+    # Claude Code deletes conversations after 30 days unless told otherwise
+    if ($null -eq $set.cleanupPeriodDays) { $set | Add-Member cleanupPeriodDays 36500 -Force }
     $bar = Get-PlainPath (Join-Path $InstallDir 'claude-bar.exe')
     if ($null -eq $set.statusLine -and $bar -notmatch ' ') { $set | Add-Member statusLine ([pscustomobject]@{ type = 'command'; command = $bar }) -Force }
     if (Test-Path $file) { if (-not (Test-Path "$file.before-jarvis")) { Copy-Item $file "$file.before-jarvis" } } else { New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null }
@@ -209,6 +211,30 @@ try {
     if ($set.statusLine.command -eq $bar) { Write-Host 'OK - model, context, cost and limits show at the bottom of Claude windows opened from now on' }
     else { Write-Host 'OK - Claude already has a bottom line of its own (or none could be set); left as it is' }
 } catch { Write-Host "CHECK - $file could not be changed ($($_.Exception.Message))." }
+
+# Every conversation stays, and Claude is told where to look things up. These lines go in the
+# person's own instructions file between two marks, so running this again replaces only them.
+try {
+    $chats = Get-PlainPath (Join-Path $InstallDir 'claude-chats.exe')
+    if ($chats -match ' ') { $chats = "`"$chats`"" }
+    $mine = @(
+        '<!-- jarvis: past conversations -->'
+        '## Past conversations'
+        'Every conversation on this PC is kept, and nothing from an old one is loaded by itself.'
+        'When the person mentions something from before, or you are about to ask them something they'
+        'may already have told you, look it up first:'
+        "- ``$chats search WORDS`` lists the conversations that hold all the words, with their ids"
+        "- ``$chats read ID WORDS`` shows those parts; without WORDS, the whole conversation"
+        'It tells you what was said then. Check that it is still true before you act on it.'
+        '<!-- /jarvis -->'
+    ) -join "`n"
+    $notes = "$env:USERPROFILE\.claude\CLAUDE.md"
+    $text = if (Test-Path $notes) { [IO.File]::ReadAllText($notes) } else { '' }
+    $marked = [regex]'(?s)<!-- jarvis: past conversations -->.*?<!-- /jarvis -->'
+    $text = if ($marked.IsMatch($text)) { $marked.Replace($text, [Text.RegularExpressions.MatchEvaluator] { $mine }) } elseif ($text.Trim()) { $text.TrimEnd() + "`n`n" + $mine + "`n" } else { $mine + "`n" }
+    [IO.File]::WriteAllText($notes, $text)
+    Write-Host 'OK - every conversation is kept from now on, and Claude looks things up in them'
+} catch { Write-Host "CHECK - the note about past conversations was not added ($($_.Exception.Message))." }
 
 # 4. The microphone
 $mic = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
@@ -223,20 +249,77 @@ if ($denied) {
     Write-Host 'CHECK - Windows is blocking the microphone. Settings > Privacy & security > Microphone: turn on access, and "Let desktop apps access your microphone".'
 }
 
-# The rest of the toolbox. Jarvis runs without these, so a failure here never stops the setup.
-#   Git        - Claude Code uses its command line on Windows
-#   Node.js    - many Claude Code add-ons need it
-function Add-Tool($title, $id, $here, $scope) {
-    if ($here) { return "OK - $title is already here" }
+# The core toolbox, in the order the pieces need each other. Jarvis runs without these, so a
+# failure here never stops the setup; it says CHECK and what to do.
+#   Git, Node.js, Python   what Claude writes and runs programs with
+#   browser control        needs Node.js; Claude can use websites and check its own work
+#   Context7               needs nothing; current instructions for the software Claude uses
+function Update-Path {   # programs installed a moment ago are not on this window's PATH yet
+    # the saved PATH first: a new Python has to come before the Store's stand-in for it
+    $saved = ([Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + (Get-Item $PathKey).GetValue('Path', '')) -split ';' | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) } | Where-Object { $_ }
+    $env:Path = (@($saved) + "$env:APPDATA\npm" + ($env:Path -split ';') | Where-Object { $_ } | Select-Object -Unique) -join ';'
+}
+function Test-Runs($name) {   # really runs? a new PC has a "python" that only opens the Microsoft Store
+    if (-not (Get-Command $name -CommandType Application -ErrorAction SilentlyContinue)) { return $false }
+    $said = cmd.exe /c "$name --version 2>nul"
+    ($LASTEXITCODE -eq 0) -and ("$said" -match '\d+\.\d+')
+}
+function Add-Tool($title, $id, $command, $scope) {
+    if (Test-Runs $command) { return "OK - $title is already here" }
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return "CHECK - $title was not installed: this Windows has no winget. Update 'App Installer' in the Microsoft Store and run this again." }
     Write-Host "Installing $title..."
     winget install --id $id -e --scope $scope --source winget --silent --disable-interactivity --accept-source-agreements --accept-package-agreements | Out-Null
-    if ($LASTEXITCODE -eq 0) { "OK - installed $title" } else { "CHECK - $title did not install (winget code $LASTEXITCODE). Run this again, or install it later; Jarvis still works." }
+    $code = $LASTEXITCODE
+    Update-Path
+    if (Test-Runs $command) { "OK - installed $title" } else { "CHECK - $title did not install (winget code $code). Run this again, or install it later; Jarvis still works." }
+}
+function Add-Browser {
+    Update-Path
+    if (-not (Test-Runs 'npm')) { return 'CHECK - browser control needs Node.js, which is not here yet. Run this again once it is.' }
+    if (-not (Test-Runs 'playwright-cli')) {
+        Write-Host 'Installing browser control...'
+        cmd.exe /c 'npm install -g @playwright/cli@0.1.27 --no-audit --no-fund --silent 2>&1' | Out-Null
+        Update-Path
+        if (-not (Test-Runs 'playwright-cli')) { return 'CHECK - browser control did not install. Run this again, or later: npm install -g @playwright/cli' }
+    }
+    # a PC with Edge but no Chrome: say so, or it looks for Chrome and fails
+    $chrome = $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA | Where-Object { $_ -and (Test-Path "$_\Google\Chrome\Application\chrome.exe") }
+    $conf = "$env:USERPROFILE\.playwright\cli.config.json"
+    if (-not $chrome -and -not (Test-Path $conf)) {
+        New-Item -ItemType Directory -Force (Split-Path $conf) | Out-Null
+        [IO.File]::WriteAllText($conf, '{ "browser": { "browserName": "chromium", "launchOptions": { "channel": "msedge" } } }')
+    }
+    # its instructions for Claude, for every folder instead of one
+    $skill = "$env:USERPROFILE\.claude\skills\playwright-cli"
+    if (-not (Test-Path "$skill\SKILL.md")) {
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) ('pw-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $tmp | Out-Null
+        Push-Location $tmp
+        try { cmd.exe /c 'playwright-cli install --skills 2>&1' | Out-Null } finally { Pop-Location }
+        if (Test-Path "$tmp\.claude\skills\playwright-cli\SKILL.md") {
+            New-Item -ItemType Directory -Force (Split-Path $skill) | Out-Null
+            Copy-Item "$tmp\.claude\skills\playwright-cli" $skill -Recurse -Force
+        }
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path "$skill\SKILL.md") { 'OK - browser control: Claude can use websites and check its own work' } else { 'CHECK - browser control is installed, but its instructions for Claude are missing. Run this again.' }
+}
+function Add-Context7 {
+    $c = try { Read-ClaudeFile } catch { $null }
+    if (-not ($c -and $c['mcpServers'] -and $c['mcpServers'].ContainsKey('context7'))) {
+        & $claude mcp add --scope user --transport http context7 https://mcp.context7.com/mcp | Out-Null
+        if ($LASTEXITCODE -ne 0) { return 'CHECK - Context7 was not added. Later: claude mcp add --scope user --transport http context7 https://mcp.context7.com/mcp' }
+    }
+    'OK - Context7: current software instructions (Claude sends it the question, not your files)'
 }
 if (-not $NoTools) {
-    Write-Host (Add-Tool 'Git' 'Git.Git' (Get-Command git -ErrorAction SilentlyContinue) 'user')
-    if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Host 'Windows may ask to allow the Node.js installer. Choose Yes.' }
-    Write-Host (Add-Tool 'Node.js' 'OpenJS.NodeJS.LTS' (Get-Command node -ErrorAction SilentlyContinue) 'machine')
+    Write-Host (Add-Tool 'Git' 'Git.Git' 'git' 'user')
+    if (-not (Test-Runs 'node')) { Write-Host 'Windows may ask to allow the Node.js installer. Choose Yes.' }
+    Write-Host (Add-Tool 'Node.js' 'OpenJS.NodeJS.LTS' 'node' 'machine')
+    Write-Host (Add-Tool 'Python' 'Python.Python.3.13' 'python' 'user')
+    foreach ($step in 'Add-Browser', 'Add-Context7') {
+        try { Write-Host (& $step) } catch { Write-Host "CHECK - $step stopped: $($_.Exception.Message)" }
+    }
 }
 
 # 5. The taskbar icon. Windows lets a program put itself there only through this request,
@@ -333,4 +416,5 @@ if (-not (Test-Welcomed)) {
 }
 Write-Host ''
 Write-Host 'READY - click the grey ball and say "Hello Jarvis".'
+Write-Host '        To build apps or websites, there is a separate step: see "Builder tools" in SETUP.md.'
 exit 0
