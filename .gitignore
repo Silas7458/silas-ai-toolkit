@@ -53,6 +53,3 @@ desktop.ini
 */digest.txt
 */transcript.txt
 index.json
-
-# Local-only: Codex db-query helper. Its README names internal tables; never publish (Silas, 12/31).
-codex-toolkit/
