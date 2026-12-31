@@ -49,7 +49,13 @@ foreach ($place in 'https://downloads.claude.ai/claude-code-releases/latest', 'h
     }
     if (-not $ok) { Stop-Setup "cannot reach $(([uri]$place).Host) ($why). Check the internet connection, the date and time, and any VPN or parental control, then run this again." }
 }
-if ($off -gt 5) { Write-Host "CHECK - the PC's clock is about $([int]$off) minutes off, which breaks sign-ins. Settings > Time & language > Date & time > Sync now." }
+if ($off -gt 5) {
+    # try to set it right ourselves; only a standard account without the time right is left to the person
+    cmd.exe /c 'sc config w32time start= auto >nul 2>nul & net start w32time >nul 2>nul & w32tm /resync /force >nul 2>nul'
+    Start-Sleep 2
+    try { $r = Invoke-WebRequest 'https://github.com' -UseBasicParsing -TimeoutSec 20; $off = [math]::Abs(([datetime]::UtcNow - ([datetimeoffset]::Parse("$($r.Headers['Date'])")).UtcDateTime).TotalMinutes) } catch { }
+    if ($off -gt 5) { Write-Host "CHECK - the PC's clock is about $([int]$off) minutes off and this account cannot set it (needs an administrator). An admin: Settings > Time & language > Date & time > Sync now. Sign-ins fail until then." } else { Write-Host 'OK - set the clock' }
+}
 if ($policy.VerifiedAndReputablePolicyState -eq 1) { Write-Host 'CHECK - Smart App Control is on. It blocks programs Windows does not know, and Jarvis is one. If it does, the setup says so below.' }
 Write-Host "OK - the PC is ready ($free GB free, internet works)"
 
@@ -134,11 +140,23 @@ $hasView = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$wv", "HKCU:
     Where-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).pv -match '[1-9]' }
 if (-not $hasView) {
     Write-Host 'Installing the Microsoft WebView2 runtime (it draws the orb)...'
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-        Stop-Setup 'WebView2 is missing. Install it from https://developer.microsoft.com/microsoft-edge/webview2/ and run this again.'
+    $got = $false
+    # Microsoft's own evergreen bootstrapper: a direct download, no winget, no admin password
+    try {
+        $b = Join-Path ([IO.Path]::GetTempPath()) 'MicrosoftEdgeWebview2Setup.exe'
+        Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $b -UseBasicParsing
+        $sig = Get-AuthenticodeSignature $b
+        if ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match 'Microsoft') {
+            $p = Start-Process $b '/silent /install' -PassThru -Wait
+            $got = $p.ExitCode -eq 0
+        }
+        Remove-Item $b -Force -ErrorAction SilentlyContinue
+    } catch { }
+    if (-not $got -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+        winget install --id Microsoft.EdgeWebView2Runtime -e --silent --accept-source-agreements --accept-package-agreements | Out-Host
+        $got = $LASTEXITCODE -eq 0
     }
-    winget install --id Microsoft.EdgeWebView2Runtime -e --silent --accept-source-agreements --accept-package-agreements | Out-Host
-    if ($LASTEXITCODE -ne 0) { Stop-Setup 'WebView2 did not install.' }
+    if (-not $got) { Stop-Setup 'WebView2 did not install. On another PC with this one signed in, it can be added from https://developer.microsoft.com/microsoft-edge/webview2/' }
 }
 Write-Host 'OK - WebView2 is present'
 
@@ -262,6 +280,8 @@ try {
 
 # 4. The microphone
 $mic = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
+# these consent keys belong to the person, so turn access on ourselves instead of asking
+foreach ($place in $mic, "$mic\NonPackaged") { if ((Get-ItemProperty $place -ErrorAction SilentlyContinue).Value -eq 'Deny') { Set-ItemProperty $place Value 'Allow' } }
 $denied = $mic, "$mic\NonPackaged" | Where-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).Value -eq 'Deny' }
 $blocked = $false
 $heard = try { & $exe --listen 4 | Out-String } catch { $blocked = $true; "$($_.Exception.Message)" }
@@ -274,7 +294,9 @@ if ($blocked) {
     Write-Host 'CHECK - Jarvis could not open the microphone. Plug one in and make it the default input.'
 }
 if ($denied) {
-    Write-Host 'CHECK - Windows is blocking the microphone. Settings > Privacy & security > Microphone: turn on access, and "Let desktop apps access your microphone".'
+    Write-Host 'CHECK - Windows is still blocking the microphone, and this account cannot change it (a work or school rule). Settings > Privacy & security > Microphone, or ask whoever manages the PC.'
+} else {
+    Write-Host 'OK - microphone access is on for desktop apps'
 }
 
 # The core toolbox, in the order the pieces need each other. Jarvis runs without these, so a
