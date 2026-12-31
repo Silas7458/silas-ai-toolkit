@@ -12,8 +12,8 @@ ready-made package, so nothing has to be built.
 | Do this | What happens |
 |---|---|
 | Sign in to Windows | One icon in the system tray. No orb, **microphone off**. |
-| Click the tray icon | The orb appears and listens for "Hey Jarvis". |
-| Say **"Hey Jarvis"** or click the orb | Runs `/voice call` in the Claude Code window you used last. If none is open, it opens the taskbar icon "Claude Code IDE (2)" first. |
+| Click the tray icon | The orb appears and listens for "Hey Jarvis" or "Hello Jarvis". |
+| Say **"Hey Jarvis"** or **"Hello Jarvis"**, or click the orb | Runs `/voice call` in the Claude Code window you used last. If none is open, it opens the taskbar icon "Claude Code IDE (2)" first. |
 | Say **"Goodbye Jarvis"**, "Jarvis goodbye", "Jarvis shut down", or click the **x** | Hangs up the voice call, puts the orb back in the tray, turns the microphone off. |
 | Click the tray icon with no call on | Puts the orb away. |
 | Right-click the tray icon | Menu, including Quit. |

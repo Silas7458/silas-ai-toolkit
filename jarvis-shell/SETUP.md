@@ -35,7 +35,7 @@ Do these without asking questions. The person's part is one Yes click and the fi
    Run it with `powershell` as shown, not `pwsh`. Every line should start with OK. Fix
    any CHECK or FAIL yourself if you can; each says what to do. It is safe to run again.
 3. **Tell them it is ready:** click the grey ball in the system tray, then say "Hey
-   Jarvis". "Goodbye Jarvis" ends the call.
+   Jarvis" or "Hello Jarvis". "Goodbye Jarvis" ends the call.
 4. **If the call does not open,** read `jarvis.log` (below). If it says the call did not
    open, have them type `/voice call` themselves. If Claude Code does not know that
    command, their account does not have voice calls yet, and Jarvis has to wait for it.

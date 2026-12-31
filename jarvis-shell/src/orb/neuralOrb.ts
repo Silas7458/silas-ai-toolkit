@@ -37,6 +37,8 @@ export type OrbFrame = {
   stateAge: number;
   /** Ultron's voice level while speaking, 0..1 */
   amp: number;
+  /** extra size while speaking: 0.5 = half again as big */
+  grow?: number;
   /** the user's voice level while listening, 0..1 */
   listen: number;
   /** seconds since the wake word / the finished reply, or Infinity */
@@ -636,7 +638,7 @@ export class NeuralOrb {
     const pop = wk >= 0 ? Math.sin(Math.PI * wk) * 0.12 : 0;
     const sd = f.sinceDone;
     const flash = sd >= 0 && sd < 1.7 ? smooth(sd / 0.18) * Math.exp(-Math.max(0, sd - 0.18) / 0.35) : 0;
-    const R = S * 0.24 * (1 + 0.02 * breathe + 0.1 * amp + pop + 0.04 * heat - 0.05 * flash);
+    const R = S * 0.24 * (1 + 0.02 * breathe + 0.1 * amp + pop + 0.04 * heat - 0.05 * flash) * (1 + (f.grow ?? 0));
     const C = S / 2;
     const pitch = 0.42 + 0.12 * Math.sin(th);
     const phi = TAU * this.field;

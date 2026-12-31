@@ -14,8 +14,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$Url = 'https://github.com/Silas7458/silas-ai-toolkit/releases/download/jarvis-v0.2.1/jarvis-windows-x64.zip'
-$Sha256 = '899eb8f4df71a066910856195250394eacb765c322c58a0b796a7f63907bd5a5'
+$Url = 'https://github.com/Silas7458/silas-ai-toolkit/releases/download/jarvis-v0.2.2/jarvis-windows-x64.zip'
+$Sha256 = '788ab64723f34eac4657d14a9a08f6813822237356e12bbe5684217c76ba83ce'
 
 function Stop-Setup($why) { Write-Host "FAIL - $why"; exit 1 }
 

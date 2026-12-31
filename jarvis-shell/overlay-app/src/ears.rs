@@ -33,6 +33,8 @@ pub enum Sound {
 // ":" is how hard to favor a phrase, "#" how sure to be; both were tuned on
 // continuous speech with look-alike sentences.
 const PHRASES: &str = "\u{2581}HE Y \u{2581}JA R VI S :1.5 #0.2 @hey
+\u{2581}HE LL O \u{2581}JA R VI S :1.5 #0.2 @hey
+\u{2581}HE L LO \u{2581}JA R VI S :1.5 #0.2 @hey
 \u{2581}GOOD B Y E \u{2581}JA R VI S :1.0 #0.25 @bye
 \u{2581}GOOD \u{2581}BY E \u{2581}JA R VI S :1.0 #0.25 @bye
 \u{2581}JA R VI S \u{2581}GOOD B Y E :1.0 #0.25 @bye
