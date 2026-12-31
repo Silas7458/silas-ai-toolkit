@@ -1,5 +1,16 @@
 # Set up Jarvis on a new Windows PC
 
+**Giving this to someone?** Send them this one link and nothing else - the page tells them what to do:
+https://github.com/Silas7458/silas-ai-toolkit/blob/main/jarvis-shell/SETUP.md
+
+Or send them this message to paste into PowerShell on their PC (Start menu, type PowerShell, Enter):
+
+> irm https://raw.githubusercontent.com/Silas7458/silas-ai-toolkit/main/jarvis-shell/start.ps1 | iex
+
+They need a paid Claude plan (Pro, Max, Ultra or Team). Everything else installs itself.
+
+---
+
 Written for Claude Code to follow on the new PC. A person can follow it too.
 
 Jarvis is a tray icon and an orb. Say "Hey Jarvis" and it runs `/voice call` in
