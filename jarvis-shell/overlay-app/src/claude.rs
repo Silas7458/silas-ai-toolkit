@@ -150,13 +150,6 @@ pub fn reply(pid: u32, cmd: &str) -> Option<String> {
     reply_in(&screen(pid), cmd)
 }
 
-/// Is this answer "calls are not switched on for this account"? Then the desktop app can help.
-pub fn not_switched_on(reply: &str) -> bool {
-    reply.contains("Unknown mode: \"call\"")
-        || reply.contains("Voice calls aren't available yet")
-        || reply.contains("Voice calls aren't available for this account")
-}
-
 pub fn on_call(pid: u32) -> Option<bool> {
     call_in(&screen(pid))
 }
@@ -387,14 +380,6 @@ mod tests {
         assert_eq!(r(&["> something private", &format!("{e}private"), "---", ">", "---"]), None);
         assert_eq!(r(&["---", "> /voice call", "---", " Opus"]), None);
         assert_eq!(r(&["> /voice call", "private text", "---", ">", "---"]), None);
-    }
-    #[test]
-    fn knows_when_the_app_can_help() {
-        use super::not_switched_on as no;
-        assert!(no("Unknown mode: \"call\". Use hold, tap, or off."));
-        assert!(!no("Unknown mode: \"nonsense\". Use hold, tap, or off."));
-        assert!(!no("Voice calls need a Claude.ai account. Run /login."));
-        assert!(!no("Started a call with Claude."));
     }
     #[test]
     fn knows_when_a_call_is_on() {

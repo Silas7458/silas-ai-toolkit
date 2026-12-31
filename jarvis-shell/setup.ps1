@@ -12,7 +12,7 @@ param(
     [string]$DesktopDir = "$env:USERPROFILE\Desktop", # Jarvis looks for the Claude icon here
     [string]$IconName = 'Claude Code IDE',            # Jarvis looks for this name; change it only to test
     [string]$PathKey = 'HKCU:\Environment',           # where the user PATH is kept; change it only to test
-    [switch]$NoTools,                                 # leave out Git, Node.js and the Claude desktop app
+    [switch]$NoTools,                                 # leave out Git and Node.js
     [switch]$NoStart
 )
 $ErrorActionPreference = 'Stop'
@@ -23,8 +23,8 @@ function Get-PlainPath($path) {
     $path -replace '\\', '/'
 }
 $ProgressPreference = 'SilentlyContinue'
-$Url = 'https://github.com/Silas7458/silas-ai-toolkit/releases/download/jarvis-v0.2.5/jarvis-windows-x64.zip'
-$Sha256 = '80ad1f7eb91fc3b1e29f5372dd144f189a6a648912af1088cd793970a159ec8c'
+$Url = 'https://github.com/Silas7458/silas-ai-toolkit/releases/download/jarvis-v0.2.6/jarvis-windows-x64.zip'
+$Sha256 = '962fec315793e117c1ef513251e24de637149ff88de44437a082bb4078e70207'
 
 function Stop-Setup($why) { Write-Host "FAIL - $why"; exit 1 }
 
@@ -32,7 +32,7 @@ function Stop-Setup($why) { Write-Host "FAIL - $why"; exit 1 }
 if (-not [Environment]::Is64BitOperatingSystem) { Stop-Setup 'Jarvis needs 64-bit Windows.' }
 
 function Find-Claude {
-    $c = @("$env:USERPROFILE\.local\bin\claude.exe")   # first, so the desktop app's Claude.exe is never taken for it
+    $c = @("$env:USERPROFILE\.local\bin\claude.exe")
     $c += Get-Command claude -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }
     $c | Where-Object { $_ -like '*\claude.exe' -and (Test-Path $_) } | Select-Object -First 1
 }
@@ -226,7 +226,6 @@ if ($denied) {
 # The rest of the toolbox. Jarvis runs without these, so a failure here never stops the setup.
 #   Git        - Claude Code uses its command line on Windows
 #   Node.js    - many Claude Code add-ons need it
-#   Claude app - Jarvis makes the call there when terminal calls are not on for the account
 function Add-Tool($title, $id, $here, $scope) {
     if ($here) { return "OK - $title is already here" }
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return "CHECK - $title was not installed: this Windows has no winget. Update 'App Installer' in the Microsoft Store and run this again." }
@@ -235,9 +234,7 @@ function Add-Tool($title, $id, $here, $scope) {
     if ($LASTEXITCODE -eq 0) { "OK - installed $title" } else { "CHECK - $title did not install (winget code $LASTEXITCODE). Run this again, or install it later; Jarvis still works." }
 }
 if (-not $NoTools) {
-    $app = [bool](Get-AppxPackage Claude -ErrorAction SilentlyContinue) -or (Test-Path "$env:LOCALAPPDATA\AnthropicClaude\claude.exe")
     Write-Host (Add-Tool 'Git' 'Git.Git' (Get-Command git -ErrorAction SilentlyContinue) 'user')
-    Write-Host (Add-Tool 'the Claude desktop app' 'Anthropic.Claude' $app 'user')
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Host 'Windows may ask to allow the Node.js installer. Choose Yes.' }
     Write-Host (Add-Tool 'Node.js' 'OpenJS.NodeJS.LTS' (Get-Command node -ErrorAction SilentlyContinue) 'machine')
 }
