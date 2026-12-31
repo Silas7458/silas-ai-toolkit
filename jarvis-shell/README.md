@@ -4,6 +4,10 @@ A tray icon that brings up an animated orb. The orb starts and ends Claude Code'
 own `/voice call`, by voice or by click. Claude Code does the real work; this is
 the hands-free switch and the face.
 
+## Put it on another PC
+Follow [SETUP.md](./SETUP.md): paste one message into Claude Code there. It uses a
+ready-made package, so nothing has to be built.
+
 ## Using it
 | Do this | What happens |
 |---|---|

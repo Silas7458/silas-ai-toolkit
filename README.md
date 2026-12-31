@@ -14,6 +14,7 @@ A battle-tested collection of AI tools built across 67+ Claude Code sessions. Ea
 | [**tiktok-pipeline/**](./tiktok-pipeline/) | End-to-end TikTok video analysis: download, keyframe extraction, Whisper transcription, synced digest. Full CLI with configurable model, interval, and output directory |
 | [**youtube-pipeline/**](./youtube-pipeline/) | End-to-end YouTube video analysis: download, keyframe extraction, Whisper transcription, synced digest. Full CLI with configurable model, interval, and output directory |
 | [**rlm-query/**](./rlm-query/) | Query large documents with Recursive Language Models -- GPT-4o mini + RLM beat full GPT-4o by 34 points on long-document benchmarks |
+| [**jarvis-shell/**](./jarvis-shell/) | Jarvis for Claude Code on Windows -- a tray icon and animated orb; say "Hey Jarvis" to start a `/voice call`, "Goodbye Jarvis" to end it. One small Rust program with a ready-made package; Claude Code can set it up from [SETUP.md](./jarvis-shell/SETUP.md) |
 | [**lenovo-performance-mode/**](./lenovo-performance-mode/) | Keeps a Lenovo laptop's Fn+Q thermal mode on Extreme Performance without Lenovo Vantage -- a one-second check at sign-in, unlock, wake and power change, with the measurements that show why it matters |
 
 ---

@@ -89,7 +89,9 @@ pub fn prompt_in(lines: &[String]) -> Option<String> {
         if !line.starts_with(PROMPT) || !is_rule(&lines[i - 1]) {
             continue;
         }
-        let end = (i + 1..lines.len()).find(|&j| is_rule(&lines[j]))?;
+        // no rule below it: this is the highlighted row of the command list, which the
+        // normal (not full-screen) display draws right under the box. Keep looking up.
+        let Some(end) = (i + 1..lines.len()).find(|&j| is_rule(&lines[j])) else { continue };
         let mut text = line.strip_prefix(PROMPT).unwrap_or(line).to_string();
         for more in &lines[i + 1..end] {
             text.push('\n');
@@ -325,6 +327,11 @@ mod tests {
         assert_eq!(p(&["---", "> > quoted", "---"]).as_deref(), Some("> quoted"));
         assert_eq!(p(&["---", " Do you want to proceed?", " > 1. Yes", "   2. No"]), None);
         assert_eq!(p(&["> /voice call", "  output"]), None);
+    }
+    #[test]
+    fn the_command_list_is_not_the_prompt() {
+        let l = ["hi", "---", "> /voice call", "---", "  > /voice call   Start a call", "    /voice   Dictate"];
+        assert_eq!(prompt_in(&s(&l)).as_deref(), Some("/voice call"));
     }
     #[test]
     fn knows_when_a_call_is_on() {

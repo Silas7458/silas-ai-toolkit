@@ -61,6 +61,15 @@ fn log(msg: &str) {
     }
 }
 
+/// "Hey NAME." The name is the one line in name.txt beside the program.
+fn greeting() -> String {
+    let name = std::fs::read_to_string(home().join("name.txt")).unwrap_or_default();
+    match name.trim() {
+        "" => "Hey there.".into(),
+        n => format!("Hey {n}."),
+    }
+}
+
 /// Say something out loud and wait until it is finished.
 fn say(text: &str) {
     unsafe {
@@ -239,7 +248,7 @@ impl Jarvis {
         log(&format!("{why}: starting /voice call"));
         let (tell, cancel) = (self.tell.clone(), orb.cancel.clone());
         std::thread::spawn(move || {
-            say("Hey Silas."); // finishes before the call opens, so the call never hears it
+            say(&greeting()); // finishes before the call opens, so the call never hears it
             let r = claude::start(claude::CALL, &[], || cancel.load(Ordering::Relaxed));
             if !cancel.load(Ordering::Relaxed) {
                 let _ = tell.send_event(Ev::Call(r));
