@@ -23,8 +23,8 @@ function Get-PlainPath($path) {
     $path -replace '\\', '/'
 }
 $ProgressPreference = 'SilentlyContinue'
-$Url = 'https://github.com/Silas7458/silas-ai-toolkit/releases/download/jarvis-v0.2.4/jarvis-windows-x64.zip'
-$Sha256 = '12b18e6ca05d45faf2885fd6102141ee5a70980807cf44f07203b61c971ada74'
+$Url = 'https://github.com/Silas7458/silas-ai-toolkit/releases/download/jarvis-v0.2.5/jarvis-windows-x64.zip'
+$Sha256 = '80ad1f7eb91fc3b1e29f5372dd144f189a6a648912af1088cd793970a159ec8c'
 
 function Stop-Setup($why) { Write-Host "FAIL - $why"; exit 1 }
 

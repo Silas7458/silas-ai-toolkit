@@ -469,6 +469,8 @@ fn check(args: &[String]) -> bool {
                 println!("on a call after hanging up: {}", desktop::on_call());
             }
         }
+        // --prompt PID: what Jarvis thinks is in the typing box
+        Some("--prompt") => println!("{:?}", claude::prompt(args[1].parse().expect("pid"))),
         Some("--oncall") => println!("{:?}", claude::on_call(args[1].parse().expect("pid"))),
         Some("--which") => println!("{:?}", claude::last_used(&[])),
         _ => return false,

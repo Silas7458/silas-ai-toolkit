@@ -92,10 +92,15 @@ pub fn prompt_in(lines: &[String]) -> Option<String> {
         // no rule below it: this is the highlighted row of the command list, which the
         // normal (not full-screen) display draws right under the box. Keep looking up.
         let Some(end) = (i + 1..lines.len()).find(|&j| is_rule(&lines[j])) else { continue };
-        let mut text = line.strip_prefix(PROMPT).unwrap_or(line).to_string();
+        // The box is as wide as the rule above it. What stands to the right of that is not in
+        // the box: the /buddy pet sits there, and its face is not something the person typed.
+        let width = lines[i - 1].chars().collect::<Vec<_>>().iter().rposition(|c| *c == RULE).map_or(0, |p| p + 1);
+        let inside = |s: &str| s.chars().take(width).collect::<String>().trim().to_string();
+        let first = inside(&lines[i]);
+        let mut text = first.strip_prefix(PROMPT).unwrap_or(&first).to_string();
         for more in &lines[i + 1..end] {
             text.push('\n');
-            text.push_str(more.trim());
+            text.push_str(&inside(more));
         }
         return Some(text.replace('\u{a0}', " ").trim().to_string());
     }
@@ -156,7 +161,7 @@ pub fn on_call(pid: u32) -> Option<bool> {
     call_in(&screen(pid))
 }
 
-fn prompt(pid: u32) -> Option<String> {
+pub fn prompt(pid: u32) -> Option<String> {
     prompt_in(&screen(pid))
 }
 
@@ -349,7 +354,7 @@ pub fn hang_up(pid: u32) {
 mod tests {
     use super::{call_in, prompt_in, reply_in};
     fn s(l: &[&str]) -> Vec<String> {
-        l.iter().map(|x| x.replace("---", "\u{2500}\u{2500}\u{2500}\u{2500}").replace('>', "\u{276f}")).collect()
+        l.iter().map(|x| x.replace("---", &"\u{2500}".repeat(60)).replace('>', "\u{276f}")).collect()
     }
     #[test]
     fn reads_the_prompt_box() {
@@ -359,7 +364,7 @@ mod tests {
     }
     #[test]
     fn reads_a_plain_arrow_too() {
-        let p = |l: &[&str]| prompt_in(&l.iter().map(|x| x.replace("---", "\u{2500}\u{2500}\u{2500}")).collect::<Vec<_>>());
+        let p = |l: &[&str]| prompt_in(&l.iter().map(|x| x.replace("---", &"\u{2500}".repeat(60))).collect::<Vec<_>>());
         assert_eq!(p(&["hi", "---", ">", "---", " bar"]).as_deref(), Some(""));
         assert_eq!(p(&["---", ">\u{a0}/voice call", "---"]).as_deref(), Some("/voice call"));
         assert_eq!(p(&["---", "> > quoted", "---"]).as_deref(), Some("> quoted"));
@@ -398,6 +403,22 @@ mod tests {
         assert_eq!(call_in(&s(&[":: Call ended.", " Call \u{b7} old text", "---", ">", "---", " Opus"])), Some(false));
         assert_eq!(call_in(&s(&["---", " Pick one", " > 1. Yes"])), None);
         assert_eq!(call_in(&[]), Some(false));
+    }
+    #[test]
+    fn the_pet_beside_the_box_is_not_typed_text() {
+        let rule = "\u{2500}".repeat(40);
+        let screen = |typed: &str| {
+            vec![
+                format!("{rule}    (\\__/)"),
+                format!("{:<40}   ( .  . )", format!(">\u{a0}{typed}")),
+                format!("{rule}  =(  ..  )="),
+                "  Opus 5.6".to_string(),
+            ]
+        };
+        assert_eq!(prompt_in(&screen("")).as_deref(), Some(""));
+        assert_eq!(prompt_in(&screen("/voice call")).as_deref(), Some("/voice call"));
+        assert_eq!(prompt_in(&screen("my draft")).as_deref(), Some("my draft"));
+        assert_eq!(call_in(&screen("")), Some(false));
     }
     #[test]
     fn a_dialog_or_old_message_is_not_the_prompt() {
